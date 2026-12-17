@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/clientcmd"
 	api "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -153,6 +154,8 @@ func describe(id ID, rev Revision, config *api.Config) Entry {
 	case unsafeLabel(e.ID.Context) || unsafeLabel(e.ID.Source) || unsafeLabel(e.Cluster) ||
 		unsafeLabel(e.Account) || unsafeLabel(e.Namespace):
 		e.Blocked = "A target identity field contains non-printing characters."
+	case len(validation.IsDNS1123Label(e.Namespace)) != 0:
+		e.Blocked = "The namespace is not a valid Kubernetes namespace name."
 	case cluster.InsecureSkipTLSVerify:
 		e.Blocked = "TLS verification is disabled in this kubeconfig."
 	case cluster.ProxyURL != "":
@@ -322,7 +325,7 @@ func (r *Registry) OpenMaterial(e Entry) (Material, error) {
 	}
 	cluster := config.Clusters[e.Cluster]
 	a := config.AuthInfos[e.Account]
-	m := Material{Server: e.Server, TLSServerName: e.TLSServerName, Token: a.Token}
+	m := Material{Server: e.Server, TLSServerName: e.TLSServerName, Namespace: e.Namespace, Token: a.Token}
 	if m.CA, err = reference(e.ID.Source, cluster.CertificateAuthorityData, cluster.CertificateAuthority); err != nil {
 		return Material{}, err
 	}

@@ -1,8 +1,8 @@
-# OK Fleet · Run 1
+# OK Fleet · Run 2
 
 One Terminal. Any Cluster.
 
-This private working build delivers WP01 context discovery and explicitly trusted, read-only API reachability. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+This private working build delivers context discovery, a persistent fleet sidebar, and explicitly trusted read-only fleet health. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
 
 ## Build and verify
 
@@ -33,6 +33,13 @@ Run with repeatable `--kubeconfig FILE` and `--directory DIR` options. Directory
 
 Set aliases with repeatable `--alias 'NAME=FILE#CONTEXT'` flags. A row’s identity is its canonical source and its exact context name. The explorer marks duplicate names even when a filter displays only one of them.
 
-Press `/` to filter, arrows to select, and Enter to inspect. Press `t` from the review to confirm session trust and issue the first probe. Press `r` in review to retry, or in the explorer to rescan and clear session trust. Press `i` to inspect source errors. Approval and retry recheck the reviewed kubeconfig revision. The last displayed result records a past probe until retry or rescan checks the source again.
+Press `c` to open the context explorer. Press `/` to filter, arrows to select, and Enter to inspect. Press `t` from the review to confirm session trust and issue the first probe. Press `r` in review to retry, or in the explorer to rescan and clear session trust. Press `i` to inspect source errors. Approval and retry recheck the reviewed kubeconfig revision. The last displayed result records a past probe until retry or rescan checks the source again.
 
-Run 1 accepts static tokens and client certificates with keys. Secret file references must resolve to regular files beneath the source file’s directory. HTTPS validation uses the system trust store or the explicitly configured CA. The client sends only `GET /version` on the selected HTTPS origin and API prefix. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked. A successful response proves reachability, which may be available anonymously.
+
+## Fleet dashboard
+
+Use Tab to change focus and the arrow keys to select a target. Enter opens target health or opens trust review for a new target. Press `f` for fullscreen, `o` for fleet overview, `:` for navigation and selected-target session commands, and `r` to retry the selected trusted session. Use the command palette to stop monitoring and revoke a target's session trust.
+
+After confirmation, the app polls the exact reviewed HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
+
+Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked.

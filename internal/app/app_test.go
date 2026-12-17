@@ -490,3 +490,47 @@ func TestOfflineEndpointAndCancelledSession(t *testing.T) {
 		t.Fatalf("closed session was not cancelled: %v", err)
 	}
 }
+
+func TestHealthReadsBoundedPagesAndReviewedNamespace(t *testing.T) {
+	var seen []string
+	var lock sync.Mutex
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		lock.Unlock()
+		switch r.URL.Path {
+		case "/prefix/version":
+			writeVersion(w)
+		case "/prefix/api/v1/nodes":
+			if r.URL.Query().Get("continue") == "" {
+				fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","metadata":{"continue":"page+2="},"items":[{"metadata":{"uid":"n1"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}`)
+			} else {
+				fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","items":[{"metadata":{"uid":"n2"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`)
+			}
+		case "/prefix/apis/apps/v1/namespaces/ops/deployments":
+			fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"uid":"d1","namespace":"ops","generation":2},"spec":{"replicas":0}},{"metadata":{"uid":"d2","namespace":"ops","generation":2},"spec":{"replicas":2},"status":{"observedGeneration":1,"availableReplicas":2}}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(s.Close)
+	path := withSource(t, t.TempDir(), "target.yaml", s.URL+"/prefix", serverCA(s), "    token: fixture")
+	c := discover(t, path)
+	session := approve(t, c, c.Search("")[0])
+	sum, err := session.Summary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sum.Nodes.Complete() || sum.Nodes.Good != 1 || sum.Nodes.Bad != 1 ||
+		sum.Deployments.Unknown != 1 || sum.Deployments.ScaledToZero != 1 || sum.Deployments.Complete() {
+		t.Fatalf("unexpected evidence %+v", sum)
+	}
+	want := []string{"GET /prefix/version", "GET /prefix/api/v1/nodes?limit=250",
+		"GET /prefix/api/v1/nodes?continue=page%2B2%3D&limit=250",
+		"GET /prefix/apis/apps/v1/namespaces/ops/deployments?limit=250"}
+	lock.Lock()
+	defer lock.Unlock()
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Fatalf("request envelope = %v", seen)
+	}
+}

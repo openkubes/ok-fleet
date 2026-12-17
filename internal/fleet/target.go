@@ -21,9 +21,9 @@ var (
 // Material contains credentials for one approved target. Keep it out of UI
 // models, diagnostics, and storage.
 type Material struct {
-	Server, TLSServerName string
-	CA, Certificate, Key  []byte
-	Token                 string
+	Server, TLSServerName, Namespace string
+	CA, Certificate, Key             []byte
+	Token                            string
 }
 
 // targetURL accepts an HTTPS origin and an optional unambiguous API prefix.

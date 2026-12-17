@@ -24,7 +24,8 @@ import pyte
 
 
 class Terminal:
-    def __init__(self, binary, args, home, width, height, monochrome=False):
+    def __init__(self, binary, args, home, width, height, monochrome=False, light=False):
+        self.light = light
         self.screen = pyte.Screen(width, height)
         self.stream = pyte.ByteStream(self.screen)
         self.master, slave = pty.openpty()
@@ -98,7 +99,7 @@ class Terminal:
                 return "#" + value
             return basic.get(value, default)
 
-        background, foreground = "#0d1117", "#e2e8f0"
+        background, foreground = ("#f8fafc", "#101419") if self.light else ("#0d1117", "#e2e8f0")
         image = Image.new("RGB", (2 * inset + cell_width * self.screen.columns,
                                   2 * inset + cell_height * self.screen.lines), background)
         draw = ImageDraw.Draw(image)
@@ -119,13 +120,44 @@ class Terminal:
 
 class Version(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.server.requests.append((self.command, self.path, self.headers.get("Authorization") == "Bearer fixture-lab"))
-        data = b'{"gitVersion":"v1.37.4+fixture"}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        target, _, route = self.path.lstrip("/").partition("/")
+        account = self.headers.get("Authorization") == "Bearer fixture-" + target
+        self.server.requests.append((self.command, self.path, account))
+        if not account:
+            self.send_error(401)
+            return
+        if target == "slow" and route == "version":
+            self.server.slow_started.set()
+            time.sleep(5.15)
+        if route == "version":
+            data = {"gitVersion": "v1.37.4+fixture"}
+        elif route == "api/v1/nodes?limit=250":
+            if target == "restricted":
+                self.send_error(403)
+                return
+            state = "False" if target == "stage" else "True"
+            data = {"kind": "NodeList", "apiVersion": "v1", "items": [
+                {"metadata": {"uid": "node-one"}, "status": {"conditions": [{"type": "Ready", "status": state}]}}
+            ]}
+        elif route == "apis/apps/v1/namespaces/ops/deployments?limit=250":
+            data = {"kind": "DeploymentList", "apiVersion": "apps/v1", "items": [
+                {"metadata": {"uid": "deployment-one", "namespace": "ops", "generation": 2},
+                 "spec": {"replicas": 2}, "status": {"observedGeneration": 2,
+                 "availableReplicas": 1 if target == "stage" else 2}}
+            ]}
+        else:
+            self.send_error(404)
+            return
+        body = json.dumps(data).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            if target != "slow":
+                raise
 
     def log_message(self, *_):
         pass
@@ -159,52 +191,100 @@ def inventory(home):
 
 def capture(args, home, api):
     origin = f"https://127.0.0.1:{api.server_port}"
-    lab = source(home, "edge-lab.yaml", origin + "/lab", "    token: fixture-lab", "edge")
-    stage = source(home, "edge-stage.yaml", origin + "/stage", "    token: fixture-stage", "edge")
-    managed = source(home, "managed.yaml", origin, "    exec: {command: /no-fixture-plugin}", "managed")
+    command = []
+    for context, target in [("a-slow", "slow"), ("b-lab", "lab"), ("c-stage", "stage"),
+                            ("d-restricted", "restricted"), ("e-managed", "managed")]:
+        auth = "    exec: {command: /no-fixture-plugin}" if target == "managed" else f"    token: fixture-{target}"
+        path = source(home, f"{target}.yaml", origin + "/" + target, auth, context)
+        command += ["--kubeconfig", str(path), "--alias", f"{target}={path}#{context}"]
     before = inventory(home)
-    command = [
-        "--kubeconfig", str(lab), "--kubeconfig", str(stage), "--kubeconfig", str(managed),
-        "--alias", f"edge-lab={lab}#edge", "--alias", f"edge-stage={stage}#edge",
-    ]
-    terminal = Terminal(args.binary, command, home, 104, 24)
-    try:
-        terminal.wait("READ ONLY", "edge-lab", "edge-stage", "Same context name", "Enter Review")
-        terminal.capture(args.output, "01-context-explorer", args.font)
-        assert not api.requests, "discovery contacted the fixture"
 
+    def approve(terminal, label, expected):
         terminal.send(b"\r")
-        terminal.wait("Context review", "Disconnected", "t Trust & probe")
-        terminal.send(b"\r")
-        assert not api.requests, "review contacted the fixture"
-        terminal.capture(args.output, "02-trust-review", args.font)
-
+        terminal.wait("Context review", label, "t Trust & probe")
         terminal.send(b"t")
-        terminal.wait("Trusted this session", "API responded", "v1.37.4+fixture", "Retry")
-        terminal.capture(args.output, "03-verified-read-only-probe", args.font)
-        assert api.requests == [("GET", "/lab/version", True)]
+        terminal.wait("Trusted this session", *expected)
+
+    down, up, esc = b"\x1b[B", b"\x1b[A", b"\x1b"
+    terminal = Terminal(args.binary, command, home, 120, 40)
+    try:
+        terminal.wait("Fleet overview", "READ ONLY", "managed", "Enter Open")
+        terminal.send(b"\r")
+        terminal.wait("Context review", "a-slow", "Disconnected")
+        terminal.send(b"\r")
+        assert not api.requests, "discovery or unconfirmed review contacted the fixture"
+        terminal.send(b"t")
+        assert api.slow_started.wait(timeout=2), "slow fixture never started"
+        terminal.send(esc)
+        terminal.wait("Fleet overview", "Checking")
+        terminal.send(down)
+        terminal.wait("Target  lab/b-lab")
+        approve(terminal, "b-lab", ("API responded",))
+        assert not any(path.startswith("/slow/api/") for _, path, _ in api.requests)
+        terminal.send(esc)
+        terminal.wait("Fleet overview", "Healthy", "Enter Open")
+        terminal.capture(args.output, "01-fleet-during-delayed-target", args.font)
+        terminal.send(down)
+        terminal.wait("Target  stage/c-stage")
+        approve(terminal, "c-stage", ("API responded",))
+        terminal.send(esc)
+        terminal.wait("Fleet overview", "Degraded")
+        terminal.send(down)
+        terminal.wait("Target  restricted/d-restricted")
+        approve(terminal, "d-restricted", ("API responded",))
+        terminal.send(esc)
+        terminal.wait("Fleet overview", "Partial", "Timed out", "Enter Open")
+        terminal.capture(args.output, "02-fleet-overview-dark", args.font)
+        terminal.send(up)
+        terminal.wait("Target  stage/c-stage")
+        terminal.send(b"\rf")
+        terminal.wait("Target health", "stage/c-stage", "ns ops", "1 below desired", "READ ONLY")
+        assert "FLEET  [focus]" not in terminal.text()
+        terminal.capture(args.output, "03-fullscreen-target-health", args.font)
     finally:
         terminal.close()
 
+    light = Terminal(args.binary, command, home, 80, 24, light=True)
+    try:
+        light.wait("Fleet overview", "READ ONLY")
+        light.send(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+        light.send(down)
+        light.wait("lab/b-lab")
+        approve(light, "b-lab", ("API responded",))
+        light.send(esc)
+        light.wait("Fleet overview", "Healthy", "Enter Open")
+        light.capture(args.output, "04-fleet-overview-light", args.font)
+    finally:
+        light.close()
+
     narrow = Terminal(args.binary, command, home, 60, 20, monochrome=True)
     try:
-        narrow.wait("Context explorer", "READ ONLY", "managed")
+        narrow.wait("Fleet overview", "READ ONLY")
+        narrow.send(b"c")
+        narrow.wait("Context explorer", "e-managed", "Esc Fleet")
         narrow.send(b"/managed")
-        narrow.wait("Filter /", "managed", "Blocked")
+        narrow.wait("1 context", "Blocked")
         narrow.send(b"\r\r")
         narrow.wait("Context review", "Exec auth", "Credential plugins are unavailable")
         narrow.send(b"t")
-        assert api.requests == [("GET", "/lab/version", True)]
-        narrow.capture(args.output, "04-blocked-exec-narrow", args.font)
+        narrow.capture(args.output, "05-narrow-blocked-exec", args.font)
+        narrow.send(esc)
+        narrow.wait("Context explorer")
+        narrow.send(esc)
+        narrow.wait("Fleet overview", "managed/e-managed", "Blocked", "READ ONLY", "Enter Open")
+        narrow.capture(args.output, "06-narrow-fleet-monochrome", args.font)
     finally:
         narrow.close()
 
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
+    assert len(api.requests) == 13, api.requests
+    for method, path, correct in api.requests:
+        assert method == "GET" and correct and "/managed/" not in path, (method, path)
     (args.output / "terminal-checks.json").write_text(json.dumps({
         "process_exited": True, "fixture_inventory_restored": True,
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
-        "captures": ["discovery", "pre-trust review", "trusted endpoint", "blocked exec at 60 columns"],
+        "dimensions": ["120x40 dark", "80x24 light", "60x20 monochrome"],
     }, indent=2) + "\n", encoding="utf-8")
 
 
@@ -228,6 +308,7 @@ def main():
             tls.load_cert_chain(home / "fixture.crt", home / "fixture.key")
             api.socket = tls.wrap_socket(api.socket, server_side=True)
             api.requests = []
+            api.slow_started = threading.Event()
             thread = threading.Thread(target=api.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()
             try:

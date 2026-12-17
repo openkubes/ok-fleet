@@ -22,9 +22,16 @@ func key(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
 
 func TestContextKeysRequireSeparateConfirmation(t *testing.T) {
 	var requests atomic.Int32
-	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		fmt.Fprint(w, `{"gitVersion":"v1.37.4"}`)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/nodes"):
+			fmt.Fprint(w, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/deployments"):
+			fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[]}`)
+		default:
+			fmt.Fprint(w, `{"gitVersion":"v1.37.4"}`)
+		}
 	}))
 	t.Cleanup(api.Close)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
@@ -47,6 +54,7 @@ contexts:
 	t.Cleanup(m.Close)
 	m.Update(m.discover()())
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	m.Update(key('c'))
 	m.Update(key('t'))
 	if requests.Load() != 0 || m.screen != explorer {
 		t.Fatal("confirmation outside review did not stay inert")
@@ -69,25 +77,26 @@ contexts:
 	_, late := m.Update(key('t'))
 	m.Update(key(tea.KeyEsc))
 	m.Update(late())
-	if requests.Load() != 0 || len(m.sessions) != 0 || m.screen != explorer {
+	if requests.Load() != 0 || m.monitor.Count() != 0 || m.screen != explorer {
 		t.Fatal("cancelled review accessed the API or retained a late session")
 	}
 	m.Update(key(tea.KeyEnter))
 	_, connect := m.Update(key('t'))
-	m.Update(connect())
+	_, poll := m.Update(connect())
+	m.Update(poll())
 	result := ansi.Strip(m.View().Content)
-	if requests.Load() != 1 || !strings.Contains(result, "Trusted this session") ||
+	if requests.Load() != 3 || !strings.Contains(result, "Trusted this session") ||
 		!strings.Contains(result, "API responded") || !strings.Contains(result, "v1.37.4") {
 		t.Fatalf("unexpected trusted state: %s", result)
 	}
 	m.Update(key(tea.KeyEsc))
 	_, rescan := m.Update(key('r'))
 	m.Update(key(tea.KeyEnter))
-	if m.screen != explorer || len(m.sessions) != 0 {
+	if m.screen != explorer || m.monitor.Count() != 0 {
 		t.Fatal("rescan exposed an obsolete review or kept session trust")
 	}
 	m.Update(rescan())
-	if requests.Load() != 1 || len(m.sessions) != 0 {
+	if requests.Load() != 3 || m.monitor.Count() != 0 {
 		t.Fatal("rescan contacted the API or renewed trust")
 	}
 }

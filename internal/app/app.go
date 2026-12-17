@@ -14,7 +14,7 @@ type App struct {
 }
 
 func New(input fleet.Inputs) *App {
-	return &App{input: input, slots: make(chan struct{}, 4)}
+	return &App{input: input, slots: make(chan struct{}, capacity)}
 }
 
 type Catalog struct {
@@ -80,8 +80,21 @@ func (s *Session) Close() {
 // Probe checks the trust revision after waiting for capacity and before any
 // request. A changed source invalidates the session even when the name matches.
 func (s *Session) Probe(ctx context.Context) (kube.Result, error) {
+	var result kube.Result
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.Probe(ctx) })
+	return result, err
+}
+
+// Summary uses the same trust revision, lifecycle and request budget as Probe.
+func (s *Session) Summary(ctx context.Context) (kube.Summary, error) {
+	var result kube.Summary
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.Summary(ctx) })
+	return result, err
+}
+
+func (s *Session) read(ctx context.Context, run func(context.Context)) error {
 	if err := s.lifetime.Err(); err != nil {
-		return kube.Result{}, err
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -92,28 +105,28 @@ func (s *Session) Probe(ctx context.Context) (kube.Result, error) {
 	case target <- struct{}{}:
 		defer func() { <-target }()
 	case <-ctx.Done():
-		return kube.Result{}, ctx.Err()
+		return ctx.Err()
 	}
 	select {
 	case s.catalog.slots <- struct{}{}:
 		defer func() { <-s.catalog.slots }()
 	case <-ctx.Done():
-		return kube.Result{}, ctx.Err()
+		return ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
-		return kube.Result{}, err
+		return err
 	}
 	if err := s.catalog.registry.Validate(s.entry); err != nil {
 		s.Close()
-		return kube.Result{}, err
+		return err
 	}
-	result := s.client.Probe(ctx)
+	run(ctx)
 	if err := ctx.Err(); err != nil {
-		return kube.Result{}, err
+		return err
 	}
 	if err := s.catalog.registry.Validate(s.entry); err != nil {
 		s.Close()
-		return kube.Result{}, err
+		return err
 	}
-	return result, nil
+	return nil
 }

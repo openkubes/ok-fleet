@@ -1,8 +1,8 @@
-name: WP01 fixture verification
+name: OK Fleet fixture verification
 
 on:
   push:
-    branches: [main, 'wp01/**']
+    branches: [main, 'wp01/**', 'wp02/**']
   pull_request:
 
 permissions:

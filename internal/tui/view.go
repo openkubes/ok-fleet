@@ -58,6 +58,13 @@ func (m *Model) muted(s string) string {
 func (m *Model) title() string {
 	title := "Context explorer"
 	switch m.screen {
+	case dashboard:
+		title = "Fleet overview"
+		if m.detail {
+			title = "Target health"
+		}
+	case palette:
+		title = "Command palette"
 	case review:
 		title = "Context review"
 	case issues:
@@ -73,7 +80,11 @@ func (m *Model) title() string {
 
 func (m *Model) View() tea.View {
 	lines := []string{m.title(), m.muted(strings.Repeat("─", max(1, m.width)))}
-	if m.screen == explorer {
+	if m.screen == dashboard {
+		lines = append(lines, m.dashboardLines()...)
+	} else if m.screen == palette {
+		lines = append(lines, m.paletteLines()...)
+	} else if m.screen == explorer {
 		lines = append(lines, m.explorerLines()...)
 	} else {
 		panel := m.panelLines()
@@ -132,8 +143,8 @@ func (m *Model) explorerLines() []string {
 			name = "* " + name
 		}
 		status := "Disconnected"
-		if result, ok := m.checked[e.ID]; ok {
-			status = string(result.State)
+		if sample, ok := m.monitor.Status(e.ID); ok {
+			status = connection(sample)
 		}
 		trust := m.trust(e)
 		var row string
@@ -167,9 +178,12 @@ func (m *Model) trust(e fleet.Entry) string {
 	switch {
 	case e.Blocked != "":
 		return "Blocked"
-	case m.sessions[e.ID] != nil:
-		return "Trusted"
+	case m.notes[e.ID] != "":
+		return "Recheck"
 	default:
+		if _, ok := m.monitor.Status(e.ID); ok {
+			return "Trusted"
+		}
 		return "Review"
 	}
 }
@@ -178,7 +192,7 @@ func (m *Model) panelLines() []string {
 	var body []string
 	switch m.screen {
 	case review:
-		body = m.reviewLines(m.rows[m.selected])
+		body = m.reviewLines(m.reviewed)
 	case issues:
 		if len(m.catalog.Issues()) == 0 {
 			body = []string{"No discovery issues."}
@@ -192,7 +206,10 @@ func (m *Model) panelLines() []string {
 		}
 	case help:
 		body = []string{
-			"/  Search by alias, context, cluster, or source path",
+			"/  Search contexts by alias, name, cluster, or source",
+			"Tab  Move focus between the fleet sidebar and content",
+			"c  Context explorer    o  Fleet overview    :  Command palette",
+			"f  Toggle fullscreen    r  Retry selected trusted target",
 			"↑ ↓  Select a context or scroll details",
 			"Enter  Review the selected context",
 			"t  Trust the reviewed context for this session and probe",
@@ -237,18 +254,21 @@ func (m *Model) reviewLines(e fleet.Entry) []string {
 	if e.Duplicate {
 		body = append(body, "* This context name also exists in another source.")
 	}
+	status, trusted := m.monitor.Status(e.ID)
 	switch {
 	case e.Blocked != "":
 		body = append(body, "Blocked  •  "+e.Blocked)
 	case m.busy:
-		body = append(body, "Connecting to reviewed target…")
+		body = append(body, "Preparing the reviewed target…")
 	case m.failure != "":
 		body = append(body, safe(m.failure))
-	case m.sessions[e.ID] == nil:
+	case m.notes[e.ID] != "":
+		body = append(body, safe(m.notes[e.ID]))
+	case !trusted:
 		body = append(body, "Disconnected  •  review only", "Trust approves this target and its listed file references for this session.")
 	default:
-		result := m.checked[e.ID]
-		line := "Trusted this session  •  " + string(result.State)
+		result := status.Latest.Summary.Connection
+		line := "Trusted this session  •  " + connection(status)
 		if result.State == kube.Responded {
 			line += "  •  " + safe(result.Version)
 		}
@@ -259,12 +279,20 @@ func (m *Model) reviewLines(e fleet.Entry) []string {
 
 func (m *Model) footer() string {
 	switch m.screen {
+	case dashboard:
+		if m.width < 76 {
+			return "Tab Focus  Enter Open  c Contexts  : Menu  f Full  r Retry"
+		}
+		return "Tab Focus   Enter Open   c Contexts   : Commands   f Fullscreen   r Retry"
+	case palette:
+		return "↑ ↓ Select   Enter Run   Esc Back"
 	case review:
-		e := m.rows[m.selected]
+		e := m.reviewed
+		_, trusted := m.monitor.Status(e.ID)
 		switch {
-		case e.Blocked != "", m.busy:
+		case e.Blocked != "", m.busy, m.notes[e.ID] != "":
 			return "↑ ↓ Scroll   Esc Back   q Quit"
-		case m.sessions[e.ID] != nil:
+		case trusted:
 			return "r Retry   ↑ ↓ Scroll   Esc Back   q Quit"
 		default:
 			return "t Trust & probe   ↑ ↓ Scroll   Esc Back   q Quit"
@@ -275,6 +303,9 @@ func (m *Model) footer() string {
 		if m.filter.Focused() {
 			return "Type to filter   Enter Done   Esc Clear"
 		}
-		return "/ Filter   ↑ ↓ Select   Enter Review   i Issues   r Rescan   ? Help   q Quit"
+		if m.width < 76 {
+			return "/ Filter  Enter Review  i Issues  r Rescan  Esc Fleet"
+		}
+		return "/ Filter   ↑ ↓ Select   Enter Review   i Issues   r Rescan   Esc Fleet"
 	}
 }

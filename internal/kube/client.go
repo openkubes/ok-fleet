@@ -9,8 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"golang.org/x/time/rate"
@@ -36,6 +37,8 @@ const (
 	TLSRejected  State = "TLS rejected"
 	Redirect     State = "Redirect rejected"
 	Unexpected   State = "Unexpected response"
+	Expired      State = "List expired"
+	Missing      State = "API route unavailable"
 	Cancelled    State = "Cancelled"
 )
 
@@ -46,6 +49,8 @@ type Result struct {
 
 type Client struct {
 	endpoint  url.URL
+	routes    routes
+	namespace string
 	http      *http.Client
 	transport *http.Transport
 	limiter   *rate.Limiter
@@ -57,7 +62,14 @@ func New(m fleet.Material) (*Client, error) {
 		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.RawPath != "" || endpoint.Fragment != "" {
 		return nil, errors.New("The reviewed HTTPS endpoint is invalid.")
 	}
-	endpoint.Path += "/version"
+	if len(validation.IsDNS1123Label(m.Namespace)) != 0 {
+		return nil, errors.New("The reviewed namespace is invalid.")
+	}
+	paths := routes{
+		version:     endpoint.Path + "/version",
+		nodes:       endpoint.Path + "/api/v1/nodes",
+		deployments: endpoint.Path + "/apis/apps/v1/namespaces/" + m.Namespace + "/deployments",
+	}
 	config := &rest.Config{
 		Host:        m.Server,
 		BearerToken: m.Token,
@@ -86,65 +98,81 @@ func New(m fleet.Material) (*Client, error) {
 		return nil, errors.New("The reviewed authentication settings could not be used.")
 	}
 	client := &http.Client{
-		Transport: versionOnly{endpoint: *endpoint, next: auth},
+		Transport: readPolicy{origin: *endpoint, routes: paths, next: auth},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 		Timeout: Timeout,
 	}
 	return &Client{
-		endpoint: *endpoint, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
+		endpoint: *endpoint, routes: paths, namespace: m.Namespace, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
 	}, nil
 }
 
 func (c *Client) Close() { c.transport.CloseIdleConnections() }
 
 func (c *Client) Probe(ctx context.Context) Result {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
-	if err := c.limiter.Wait(ctx); err != nil {
-		if ctx.Err() == nil {
-			return Result{State: Throttled}
-		}
-		return Result{State: transportState(ctx, err)}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint.String(), nil)
-	if err != nil {
-		return Result{State: Unexpected}
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return Result{State: transportState(ctx, err)}
-	}
-	defer resp.Body.Close()
-
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
-		return Result{State: Unauthorized}
-	case resp.StatusCode == http.StatusForbidden:
-		return Result{State: Forbidden}
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return Result{State: Throttled}
-	case resp.StatusCode >= 500:
-		return Result{State: Unavailable}
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return Result{State: Redirect}
-	case resp.StatusCode != http.StatusOK:
-		return Result{State: Unexpected}
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxVersionResponse+1))
-	if err != nil {
-		return Result{State: transportState(ctx, err)}
-	}
 	var info version.Info
-	if len(data) > maxVersionResponse || json.Unmarshal(data, &info) != nil || len(info.GitVersion) > 128 {
+	if state := c.get(ctx, c.routes.version, "", maxVersionResponse, &info); state != Responded {
+		return Result{State: state}
+	}
+	if len(info.GitVersion) > 128 {
 		return Result{State: Unexpected}
 	}
 	if _, err := kubever.ParseSemantic(info.GitVersion); err != nil {
 		return Result{State: Unexpected}
 	}
 	return Result{State: Responded, Version: info.GitVersion}
+}
+
+func (c *Client) get(ctx context.Context, route, query string, limit int64, into any) State {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	if err := c.limiter.Wait(ctx); err != nil {
+		if ctx.Err() == nil {
+			return Throttled
+		}
+		return transportState(ctx, err)
+	}
+	endpoint := c.endpoint
+	endpoint.Path, endpoint.RawQuery = route, query
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return Unexpected
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return transportState(ctx, err)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return Unauthorized
+	case resp.StatusCode == http.StatusForbidden:
+		return Forbidden
+	case resp.StatusCode == http.StatusNotFound:
+		return Missing
+	case resp.StatusCode == http.StatusGone:
+		return Expired
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return Throttled
+	case resp.StatusCode >= 500:
+		return Unavailable
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return Redirect
+	case resp.StatusCode != http.StatusOK:
+		return Unexpected
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return transportState(ctx, err)
+	}
+	if int64(len(data)) > limit || json.Unmarshal(data, into) != nil {
+		return Unexpected
+	}
+	return Responded
 }
 
 func transportState(ctx context.Context, err error) State {
@@ -160,29 +188,4 @@ func transportState(ctx context.Context, err error) State {
 	default:
 		return Offline
 	}
-}
-
-// versionOnly runs before credential wrappers. All requests in WP01 must
-// match a single HTTPS version URL, without queries, overrides, or upgrades.
-type versionOnly struct {
-	endpoint url.URL
-	next     http.RoundTripper
-}
-
-func (g versionOnly) RoundTrip(req *http.Request) (*http.Response, error) {
-	u := req.URL
-	if req.Method != http.MethodGet || u == nil || u.Opaque != "" || u.User != nil ||
-		u.Scheme != g.endpoint.Scheme || u.Host != g.endpoint.Host ||
-		u.Path != g.endpoint.Path || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery ||
-		u.Fragment != "" || u.RawFragment != "" || req.Host != "" && req.Host != g.endpoint.Host ||
-		req.RequestURI != "" || req.Body != nil && req.Body != http.NoBody ||
-		req.Close || len(req.TransferEncoding) != 0 || len(req.Trailer) != 0 {
-		return nil, errors.New("request outside the read-only version policy")
-	}
-	for name := range req.Header {
-		if !strings.EqualFold(name, "Accept") {
-			return nil, errors.New("header outside the read-only version policy")
-		}
-	}
-	return g.next.RoundTrip(req)
 }
