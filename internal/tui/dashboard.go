@@ -59,6 +59,10 @@ func (m *Model) breadcrumb() string {
 	if m.detail {
 		view = " · Health"
 	}
+	if m.browser != nil {
+		view = " · " + fit(safe(m.browser.collection.Label()), max(8, m.width/4))
+		scope = " · " + fit(safe(m.resourceScopeLabel()), max(12, m.width/3))
+	}
 	return "Target  " + fit(target, m.width-8-ansi.StringWidth(scope+view)) + scope + view
 }
 
@@ -74,6 +78,8 @@ func (m *Model) dashboardLines() []string {
 		body = []string{safe(m.failure)}
 	case len(m.fleetRows) == 0:
 		body = []string{"No contexts found. Open Contexts to inspect sources."}
+	case m.browser != nil:
+		body = m.resourceLines(bodyWidth, height)
 	case m.detail:
 		lines := m.detailBody(bodyWidth, now)
 		start := min(m.scroll, max(0, len(lines)-height))

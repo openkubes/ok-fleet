@@ -27,6 +27,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 type observation struct {
@@ -532,5 +533,164 @@ func TestHealthReadsBoundedPagesAndReviewedNamespace(t *testing.T) {
 	defer lock.Unlock()
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
 		t.Fatalf("request envelope = %v", seen)
+	}
+}
+
+func TestResourceExplorerScopesAndSafeProjection(t *testing.T) {
+	var lock sync.Mutex
+	var requests []string
+	var revision atomic.Bool
+	const pod = `{"metadata":{"name":"worker","uid":"p1","namespace":"ops","annotations":{"token":"opaque-marker"}},"spec":{"nodeName":"node-one","containers":[{"name":"app","env":[{"name":"TOKEN","value":"opaque-marker"}],"command":["opaque-marker"]}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true,"restartCount":2,"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}}`
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		lock.Unlock()
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.RequestURI() {
+		case "/api/v1/namespaces/ops/pods?limit=250":
+			fmt.Fprintf(w, `{"kind":"PodList","apiVersion":"v1","items":[%s]}`, pod)
+		case "/api/v1/namespaces/ops/pods/worker":
+			raw := pod
+			if revision.Load() {
+				raw = strings.ReplaceAll(raw, "p1", "p2")
+			}
+			fmt.Fprint(w, strings.Replace(raw, "{", `{"kind":"Pod","apiVersion":"v1",`, 1))
+		case "/api/v1/pods?limit=250":
+			w.WriteHeader(403)
+		case "/api/v1/nodes?limit=250":
+			fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","items":[{"metadata":{"uid":"n1","name":"node-one"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`)
+		case "/apis/apps/v1/namespaces/ops/deployments?limit=250":
+			fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"uid":"d1","name":"worker","namespace":"ops","generation":2},"spec":{"replicas":1},"status":{"availableReplicas":1,"observedGeneration":2}}]}`)
+		case "/api/v1/namespaces/ops/services?limit=250":
+			fmt.Fprint(w, `{"kind":"ServiceList","apiVersion":"v1","items":[{"metadata":{"uid":"s1","name":"worker","namespace":"ops"},"spec":{"type":"ClusterIP","clusterIP":"10.1.0.2","ports":[{"port":80,"protocol":"TCP"}]}}]}`)
+		case "/api/v1/namespaces?limit=250":
+			fmt.Fprint(w, `{"kind":"NamespaceList","apiVersion":"v1","items":[{"metadata":{"uid":"ns1","name":"ops"},"status":{"phase":"Active"}}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(server.Close)
+	path := withSource(t, t.TempDir(), "target.yaml", server.URL, serverCA(server), "    token: fixture")
+	c := discover(t, path)
+	if len(requests) != 0 {
+		t.Fatal("discovery sent an API request")
+	}
+	session := approve(t, c, c.Search("")[0])
+	ns := resource.Scope{Namespace: "ops"}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	for _, kind := range []resource.Kind{resource.Pods, resource.Nodes, resource.Deployments, resource.Services, resource.Namespaces} {
+		collection := resource.Collection{Kind: kind}
+		out, err := session.Inventory(ctx, collection, ns)
+		if err != nil || out.State != kube.Responded || len(out.Objects) != 1 {
+			t.Fatalf("%s list: %+v %v", kind, out, err)
+		}
+		if kind == resource.Pods {
+			o := out.Objects[0]
+			d, err := session.Object(ctx, collection, o.Key)
+			if err != nil || d.State != kube.Responded || len(d.Object.Containers) != 1 ||
+				d.Object.Containers[0].Restarts != 2 || strings.Contains(fmt.Sprint(d), "opaque-marker") {
+				t.Fatalf("pod detail did not project safe structured data: %+v %v", d, err)
+			}
+			revision.Store(true)
+			stale, err := session.Object(ctx, collection, o.Key)
+			if err != nil || stale.State != kube.Replaced {
+				t.Fatalf("replacement was shown as old object: %+v %v", stale, err)
+			}
+			all, err := session.Inventory(ctx, collection, resource.Scope{})
+			if err != nil || all.State != kube.Forbidden {
+				t.Fatalf("all-namespace rejection: %+v %v", all, err)
+			}
+		}
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	if len(requests) != 8 {
+		t.Fatalf("expected eight read requests, got %v", requests)
+	}
+	for _, request := range requests {
+		if !strings.HasPrefix(request, "GET ") {
+			t.Fatalf("unexpected method %s", request)
+		}
+	}
+}
+
+func TestCRDCatalogAndMetadataOnlyInstances(t *testing.T) {
+	allowed := resource.CustomKey{Group: "fleet.example.test", Version: "v1", Plural: "widgets", Namespaced: true}
+	var seen atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.Add(1)
+		switch r.URL.RequestURI() {
+		case "/apis/apiextensions.k8s.io/v1/customresourcedefinitions?limit=250":
+			fmt.Fprint(w, `{"kind":"CustomResourceDefinitionList","apiVersion":"apiextensions.k8s.io/v1","items":[{"metadata":{"name":"widgets.fleet.example.test","uid":"crd1"},"spec":{"group":"fleet.example.test","scope":"Namespaced","names":{"kind":"Widget","plural":"widgets"},"versions":[{"name":"v1","served":true},{"name":"v2","served":true},{"name":"v0","served":false}]}}]}`)
+		case "/apis/fleet.example.test/v1/namespaces/ops/widgets?limit=250":
+			fmt.Fprint(w, `{"kind":"WidgetList","apiVersion":"fleet.example.test/v1","items":[{"metadata":{"name":"demo","uid":"w1","namespace":"ops","annotations":{"key":"hide-this"}},"spec":{"sensitive":"hide-this"}}]}`)
+		case "/apis/fleet.example.test/v1/namespaces/ops/widgets/demo":
+			fmt.Fprint(w, `{"kind":"Widget","apiVersion":"fleet.example.test/v1","metadata":{"name":"demo","uid":"w1","namespace":"ops"},"status":{"sensitive":"hide-this"}}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(server.Close)
+	path := withSource(t, t.TempDir(), "target.yaml", server.URL, serverCA(server), "    token: fixture")
+	c, err := app.New(fleet.Inputs{Files: []string{path}, Custom: []resource.CustomKey{allowed}}).Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := approve(t, c, c.Search("")[0])
+	crds, err := session.Inventory(t.Context(), resource.Collection{Kind: resource.Definitions}, resource.Scope{})
+	if err != nil || crds.State != kube.Responded || len(crds.Objects) != 1 || len(crds.Objects[0].Customs) != 2 {
+		t.Fatalf("unexpected CRD catalog %+v %v", crds, err)
+	}
+	active, blocked := crds.Objects[0].Customs[0], crds.Objects[0].Customs[1]
+	if !active.Allowed || blocked.Allowed {
+		t.Fatal("served custom versions were not intersected with policy")
+	}
+	blocked.Allowed = true
+	noRead, err := session.Inventory(t.Context(), resource.Collection{Kind: resource.Custom, Custom: blocked}, resource.Scope{Namespace: "ops"})
+	if err != nil || noRead.State != kube.Forbidden || seen.Load() != 1 {
+		t.Fatal("unapproved custom resource reached the server")
+	}
+	collection := resource.Collection{Kind: resource.Custom, Custom: active}
+	list, err := session.Inventory(t.Context(), collection, resource.Scope{Namespace: "ops"})
+	if err != nil || list.State != kube.Responded || len(list.Objects) != 1 || strings.Contains(fmt.Sprint(list), "hide-this") {
+		t.Fatalf("custom projection %+v %v", list, err)
+	}
+	details, err := session.Object(t.Context(), collection, list.Objects[0].Key)
+	if err != nil || details.State != kube.Responded || details.Object.Status != "Metadata only" ||
+		strings.Contains(fmt.Sprint(details), "hide-this") || seen.Load() != 3 {
+		t.Fatalf("custom detail %+v %v, request count %d", details, err, seen.Load())
+	}
+}
+
+func TestConfiguredCustomDiscoveryWhenDefinitionsAreForbidden(t *testing.T) {
+	key := resource.CustomKey{Group: "fleet.example.test", Version: "v1", Plural: "widgets", Namespaced: true}
+	var seen atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.Add(1)
+		switch r.URL.Path {
+		case "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
+			w.WriteHeader(403)
+		case "/apis/fleet.example.test/v1":
+			fmt.Fprint(w, `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"fleet.example.test/v1","resources":[{"name":"widgets","namespaced":true,"kind":"Widget","verbs":["get","list"]},{"name":"other","namespaced":true,"kind":"Other","verbs":["get","list"]}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(server.Close)
+	path := withSource(t, t.TempDir(), "target.yaml", server.URL, serverCA(server), "    token: fixture")
+	c, err := app.New(fleet.Inputs{Files: []string{path}, Custom: []resource.CustomKey{key}}).Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := approve(t, c, c.Search("")[0]).Inventory(t.Context(), resource.Collection{Kind: resource.Definitions}, resource.Scope{})
+	if err != nil || len(out.Objects) != 1 || out.State != kube.Forbidden || seen.Load() != 2 {
+		t.Fatalf("unexpected discovery fallback %+v %v, request count %d", out, err, seen.Load())
+	}
+	if spec := out.Objects[0].Customs[0]; spec.Key != key || !spec.Allowed {
+		t.Fatalf("unexpected projected discovery type %+v", spec)
 	}
 }

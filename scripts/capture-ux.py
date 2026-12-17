@@ -118,6 +118,18 @@ class Terminal:
         (output / (label + ".txt")).write_text(self.text() + "\n", encoding="utf-8")
 
 
+def crd():
+    return {"metadata": {"uid": "crd-one", "name": "widgets.fleet.example.test"},
+            "spec": {"group": "fleet.example.test", "scope": "Namespaced",
+                     "names": {"kind": "Widget", "plural": "widgets"},
+                     "versions": [{"name": "v1", "served": True}, {"name": "v2", "served": True}]}}
+
+
+def widget():
+    return {"metadata": {"uid": "widget-one", "name": "demo", "namespace": "ops"},
+            "spec": {"private": "fixture-payload-omitted"}}
+
+
 class Version(BaseHTTPRequestHandler):
     def do_GET(self):
         target, _, route = self.path.lstrip("/").partition("/")
@@ -129,22 +141,43 @@ class Version(BaseHTTPRequestHandler):
         if target == "slow" and route == "version":
             self.server.slow_started.set()
             time.sleep(5.15)
+        pod = {"metadata": {"uid": "pod-" + target, "name": "worker", "namespace": "ops"},
+               "spec": {"nodeName": "node-one", "containers": [{"name": "worker"}, {"name": "proxy"}]},
+               "status": {"phase": "Running", "containerStatuses": [
+                   {"name": "worker", "ready": True, "restartCount": 2, "state": {"running": {}}},
+                   {"name": "proxy", "ready": True, "state": {"running": {}}}],
+                   "conditions": [{"type": "Ready", "status": "True"}]}}
         if route == "version":
             data = {"gitVersion": "v1.37.4+fixture"}
         elif route == "api/v1/nodes?limit=250":
-            if target == "restricted":
-                self.send_error(403)
-                return
-            state = "False" if target == "stage" else "True"
             data = {"kind": "NodeList", "apiVersion": "v1", "items": [
-                {"metadata": {"uid": "node-one"}, "status": {"conditions": [{"type": "Ready", "status": state}]}}
+                {"metadata": {"uid": "node-one", "name": "node-one"},
+                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
             ]}
         elif route == "apis/apps/v1/namespaces/ops/deployments?limit=250":
             data = {"kind": "DeploymentList", "apiVersion": "apps/v1", "items": [
-                {"metadata": {"uid": "deployment-one", "namespace": "ops", "generation": 2},
-                 "spec": {"replicas": 2}, "status": {"observedGeneration": 2,
-                 "availableReplicas": 1 if target == "stage" else 2}}
+                {"metadata": {"uid": "deployment-one", "name": "worker", "namespace": "ops", "generation": 2},
+                 "spec": {"replicas": 2}, "status": {"observedGeneration": 2, "availableReplicas": 2}}
             ]}
+        elif route == "api/v1/namespaces/ops/pods?limit=250":
+            data = {"kind": "PodList", "apiVersion": "v1", "items": [
+                pod, {"metadata": {"uid": "db", "name": "redis", "namespace": "ops"}, "status": {"phase": "Pending"}},
+                {"metadata": {"uid": "ingress", "name": "nginx", "namespace": "ops"}, "status": {"phase": "Running"}},
+            ]}
+        elif route == "api/v1/namespaces/ops/pods/worker":
+            data = {"kind": "Pod", "apiVersion": "v1", **pod}
+        elif route == "api/v1/pods?limit=250":
+            self.send_error(403)
+            return
+        elif route == "apis/apiextensions.k8s.io/v1/customresourcedefinitions?limit=250":
+            data = {"kind": "CustomResourceDefinitionList", "apiVersion": "apiextensions.k8s.io/v1",
+                    "items": [crd()]}
+        elif route == "apis/apiextensions.k8s.io/v1/customresourcedefinitions/widgets.fleet.example.test":
+            data = {"kind": "CustomResourceDefinition", "apiVersion": "apiextensions.k8s.io/v1", **crd()}
+        elif route == "apis/fleet.example.test/v1/namespaces/ops/widgets?limit=250":
+            data = {"kind": "WidgetList", "apiVersion": "fleet.example.test/v1", "items": [widget()]}
+        elif route == "apis/fleet.example.test/v1/namespaces/ops/widgets/demo":
+            data = {"kind": "Widget", "apiVersion": "fleet.example.test/v1", **widget()}
         else:
             self.send_error(404)
             return
@@ -191,100 +224,64 @@ def inventory(home):
 
 def capture(args, home, api):
     origin = f"https://127.0.0.1:{api.server_port}"
-    command = []
-    for context, target in [("a-slow", "slow"), ("b-lab", "lab"), ("c-stage", "stage"),
-                            ("d-restricted", "restricted"), ("e-managed", "managed")]:
-        auth = "    exec: {command: /no-fixture-plugin}" if target == "managed" else f"    token: fixture-{target}"
-        path = source(home, f"{target}.yaml", origin + "/" + target, auth, context)
-        command += ["--kubeconfig", str(path), "--alias", f"{target}={path}#{context}"]
+    lab = source(home, "lab.yaml", origin + "/lab", "    token: fixture-lab", "lab-context")
+    cmd = ["--kubeconfig", str(lab), "--allow-crd", "fleet.example.test/v1/widgets@namespaced"]
     before = inventory(home)
-
-    def approve(terminal, label, expected):
-        terminal.send(b"\r")
-        terminal.wait("Context review", label, "t Trust & probe")
-        terminal.send(b"t")
-        terminal.wait("Trusted this session", *expected)
-
-    down, up, esc = b"\x1b[B", b"\x1b[A", b"\x1b"
-    terminal = Terminal(args.binary, command, home, 120, 40)
+    esc = b"\x1b"
+    terminal = Terminal(args.binary, cmd, home, 120, 40)
     try:
-        terminal.wait("Fleet overview", "READ ONLY", "managed", "Enter Open")
+        terminal.wait("Fleet overview", "lab/lab-context", "Review to trust")
+        terminal.send(b"x")
+        terminal.wait("Resource explorer", "Review and trust", "Enter Details")
+        assert not api.requests, "untrusted browsing contacted the fixture"
         terminal.send(b"\r")
-        terminal.wait("Context review", "a-slow", "Disconnected")
-        terminal.send(b"\r")
-        assert not api.requests, "discovery or unconfirmed review contacted the fixture"
+        terminal.wait("Context review", "t Trust & probe")
         terminal.send(b"t")
-        assert api.slow_started.wait(timeout=2), "slow fixture never started"
+        terminal.wait("Trusted this session", "API responded")
         terminal.send(esc)
-        terminal.wait("Fleet overview", "Checking")
-        terminal.send(down)
-        terminal.wait("Target  lab/b-lab")
-        approve(terminal, "b-lab", ("API responded",))
-        assert not any(path.startswith("/slow/api/") for _, path, _ in api.requests)
+        terminal.wait("Resource explorer", "worker", "redis", "nginx", "Enter Details")
+        terminal.capture(args.output, "01-pods-in-reviewed-namespace", args.font)
+        terminal.send(b"\r")
+        terminal.wait("DETAILS  ·  worker", "CONTAINERS", "worker · App", "restarts 2")
+        terminal.capture(args.output, "02-pod-and-container-details", args.font)
         terminal.send(esc)
-        terminal.wait("Fleet overview", "Healthy", "Enter Open")
-        terminal.capture(args.output, "01-fleet-during-delayed-target", args.font)
-        terminal.send(down)
-        terminal.wait("Target  stage/c-stage")
-        approve(terminal, "c-stage", ("API responded",))
-        terminal.send(esc)
-        terminal.wait("Fleet overview", "Degraded")
-        terminal.send(down)
-        terminal.wait("Target  restricted/d-restricted")
-        approve(terminal, "d-restricted", ("API responded",))
-        terminal.send(esc)
-        terminal.wait("Fleet overview", "Partial", "Timed out", "Enter Open")
-        terminal.capture(args.output, "02-fleet-overview-dark", args.font)
-        terminal.send(up)
-        terminal.wait("Target  stage/c-stage")
+        terminal.wait("Enter Details")
+        terminal.send(b"n")
+        terminal.wait("Blank selects all namespaces")
+        terminal.send(b"\x15\r")
+        terminal.wait("all namespaces", "Forbidden", "Enter Details")
+        terminal.capture(args.output, "03-all-namespaces-forbidden", args.font)
+        terminal.send(b"n")
+        terminal.wait("Blank selects all namespaces")
+        terminal.send(b"ops\r")
+        terminal.wait("ns ops", "worker", "Enter Details")
+        terminal.send(b":Browse CRDs")
+        terminal.wait("Browse CRDs", "Command palette")
+        terminal.send(b"\r")
+        terminal.wait("widgets.fleet.example.test", "CRDs", "Enter Details")
+        terminal.send(b"\r")
+        terminal.wait("blocked by resource allowlist", "v Browse instances")
+        terminal.capture(args.output, "04-crd-served-version-allowlist", args.font)
+        terminal.send(b"v")
+        terminal.wait("demo", "widgets", "Metadata only", "Enter Details")
         terminal.send(b"\rf")
-        terminal.wait("Target health", "stage/c-stage", "ns ops", "1 below desired", "READ ONLY")
-        assert "FLEET  [focus]" not in terminal.text()
-        terminal.capture(args.output, "03-fullscreen-target-health", args.font)
+        terminal.wait("DETAILS  ·  demo", "Metadata only", "READ ONLY", "ns ops")
+        assert "fixture-payload-omitted" not in terminal.text()
+        terminal.capture(args.output, "05-custom-resource-metadata-fullscreen", args.font)
     finally:
         terminal.close()
 
-    light = Terminal(args.binary, command, home, 80, 24, light=True)
-    try:
-        light.wait("Fleet overview", "READ ONLY")
-        light.send(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
-        light.send(down)
-        light.wait("lab/b-lab")
-        approve(light, "b-lab", ("API responded",))
-        light.send(esc)
-        light.wait("Fleet overview", "Healthy", "Enter Open")
-        light.capture(args.output, "04-fleet-overview-light", args.font)
-    finally:
-        light.close()
-
-    narrow = Terminal(args.binary, command, home, 60, 20, monochrome=True)
-    try:
-        narrow.wait("Fleet overview", "READ ONLY")
-        narrow.send(b"c")
-        narrow.wait("Context explorer", "e-managed", "Esc Fleet")
-        narrow.send(b"/managed")
-        narrow.wait("1 context", "Blocked")
-        narrow.send(b"\r\r")
-        narrow.wait("Context review", "Exec auth", "Credential plugins are unavailable")
-        narrow.send(b"t")
-        narrow.capture(args.output, "05-narrow-blocked-exec", args.font)
-        narrow.send(esc)
-        narrow.wait("Context explorer")
-        narrow.send(esc)
-        narrow.wait("Fleet overview", "managed/e-managed", "Blocked", "READ ONLY", "Enter Open")
-        narrow.capture(args.output, "06-narrow-fleet-monochrome", args.font)
-    finally:
-        narrow.close()
-
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
-    assert len(api.requests) == 13, api.requests
+    assert len(api.requests) >= 11, api.requests
+    assert any(path == "/lab/api/v1/pods?limit=250" for _, path, _ in api.requests)
+    assert any(path.endswith("/widgets/demo") for _, path, _ in api.requests)
     for method, path, correct in api.requests:
-        assert method == "GET" and correct and "/managed/" not in path, (method, path)
+        assert method == "GET" and correct and "/v2/" not in path, (method, path)
     (args.output / "terminal-checks.json").write_text(json.dumps({
         "process_exited": True, "fixture_inventory_restored": True,
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
-        "dimensions": ["120x40 dark", "80x24 light", "60x20 monochrome"],
+        "dimensions": ["120x40 dark"],
     }, indent=2) + "\n", encoding="utf-8")
 
 

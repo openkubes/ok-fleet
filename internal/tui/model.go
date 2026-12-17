@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 type screen uint8
@@ -23,34 +24,37 @@ const (
 )
 
 type Model struct {
-	ctx       context.Context
-	app       *app.App
-	monitor   *app.Monitor
-	now       func() time.Time
-	brand     string
-	catalog   *app.Catalog
-	screen    screen
-	back      screen
-	filter    textinput.Model
-	command   textinput.Model
-	rows      []fleet.Entry
-	selected  int
-	scroll    int
-	fleetRows []fleet.Entry
-	active    int
-	sidebar   bool
-	detail    bool
-	full      bool
-	reviewed  fleet.Entry
-	notes     map[fleet.ID]string
-	width     int
-	height    int
-	dark      bool
-	loading   bool
-	busy      bool
-	failure   string
-	cancel    context.CancelFunc
-	sequence  uint64
+	ctx            context.Context
+	app            *app.App
+	monitor        *app.Monitor
+	now            func() time.Time
+	brand          string
+	catalog        *app.Catalog
+	screen         screen
+	back           screen
+	filter         textinput.Model
+	command        textinput.Model
+	rows           []fleet.Entry
+	selected       int
+	scroll         int
+	fleetRows      []fleet.Entry
+	active         int
+	sidebar        bool
+	detail         bool
+	full           bool
+	reviewed       fleet.Entry
+	notes          map[fleet.ID]string
+	width          int
+	height         int
+	dark           bool
+	loading        bool
+	busy           bool
+	failure        string
+	cancel         context.CancelFunc
+	sequence       uint64
+	browser        *resourceView
+	resourceSeq    uint64
+	resourceCancel context.CancelFunc
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -104,6 +108,7 @@ func (m *Model) discover() tea.Cmd {
 func (m *Model) Close() {
 	m.stopApproval()
 	m.monitor.Close()
+	m.leaveResources()
 }
 
 func (m *Model) stopApproval() {
@@ -166,9 +171,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case approved:
 		return m, m.applyApproval(msg)
+	case resourceReply:
+		m.applyResource(msg)
 	case app.PollResult:
 		if m.monitor.Apply(msg, m.now()) && msg.Err != nil {
 			m.notes[msg.Target()] = msg.Err.Error()
+			if m.browser != nil && msg.Target() == m.activeID() {
+				m.resetResource()
+			}
 		}
 		return m, m.schedule()
 	case tick:
@@ -209,6 +219,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch m.screen {
 	case dashboard:
+		if m.browser != nil {
+			if command, matched := m.resourceKey(msg); matched {
+				return command
+			}
+		}
 		return m.dashboardKey(k)
 	case explorer:
 		return m.explore(k)
@@ -251,8 +266,13 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 			_, width := m.cols()
 			m.scroll = min(max(0, m.scroll+delta), max(0, len(m.detailBody(width, m.now()))-m.panelHeight()+2))
 		} else {
+			prior := m.activeID()
 			m.active = min(max(0, m.active+delta), max(0, len(m.fleetRows)-1))
 			m.scroll = 0
+			if m.browser != nil && prior != m.activeID() {
+				m.setDefaultScope()
+				return tea.Batch(m.loadResource(false), m.schedule())
+			}
 			return m.schedule()
 		}
 	case "enter":
@@ -266,9 +286,12 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 			m.detail, m.sidebar, m.scroll = true, false, 0
 		}
 	case "esc", "o":
+		m.leaveResources()
 		m.detail, m.scroll = false, 0
 	case "f":
 		m.full = !m.full
+	case "x":
+		return m.openResource(resource.Collection{Kind: resource.Pods})
 	case "c", "/":
 		m.screen = explorer
 		if key == "/" {
@@ -323,7 +346,12 @@ func (m *Model) explore(key string) tea.Cmd {
 }
 
 func (m *Model) openReview(e fleet.Entry, from screen) {
+	old := m.activeID()
 	m.selectID(e.ID)
+	if m.browser != nil && old != m.activeID() {
+		m.setDefaultScope()
+		m.resetResource()
+	}
 	m.reviewed, m.screen, m.back, m.scroll, m.failure = e, review, from, 0, ""
 }
 
@@ -336,6 +364,8 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 		if m.filter.Value() != old {
 			m.updateRows()
 		}
+	case m.screen == dashboard && m.browser != nil && m.browser.editNamespace:
+		m.browser.namespaceInput, cmd = m.browser.namespaceInput.Update(msg)
 	case m.screen == palette:
 		old := m.command.Value()
 		m.command, cmd = m.command.Update(msg)
@@ -409,6 +439,9 @@ func (m *Model) applyApproval(msg approved) tea.Cmd {
 	if !m.monitor.Enable(msg.entry, msg.session, m.now()) {
 		msg.session.Close()
 		return nil
+	}
+	if m.browser != nil && msg.entry.ID == m.activeID() {
+		return tea.Batch(m.loadResource(false), m.schedule())
 	}
 	return m.schedule()
 }

@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/resource"
 	"github.com/openkubes/ok-fleet/internal/tui"
 )
 
@@ -56,12 +57,23 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		paths.Aliases = append(paths.Aliases, fleet.Alias{Name: name, File: file, Context: key})
 		return nil
 	})
+	flags.Func("allow-crd", "Allow one served custom resource in the form GROUP/VERSION/RESOURCE@SCOPE", func(s string) error {
+		if len(paths.Custom) >= 8 {
+			return errors.New("custom resource allowlist exceeds eight entries")
+		}
+		key, err := resource.ParseCustomKey(s)
+		if err == nil {
+			paths.Custom = append(paths.Custom, key)
+		}
+		return err
+	})
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
 		fmt.Fprintln(output, "  --kubeconfig FILE          Add an approved kubeconfig file")
 		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")
 		fmt.Fprintln(output, "  --alias NAME=FILE#CONTEXT   Label an exact file and context")
+		fmt.Fprintln(output, "  --allow-crd GROUP/VERSION/RESOURCE@SCOPE   Allow a served custom resource")
 		return nil
 	}
 	if err != nil || flags.NArg() != 0 {

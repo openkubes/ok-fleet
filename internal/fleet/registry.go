@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/openkubes/ok-fleet/internal/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/clientcmd"
 	api "k8s.io/client-go/tools/clientcmd/api"
@@ -20,6 +21,7 @@ import (
 type Inputs struct {
 	Files, Directories []string
 	Aliases            []Alias
+	Custom             []resource.CustomKey
 }
 
 type Alias struct {

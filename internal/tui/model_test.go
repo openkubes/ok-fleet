@@ -16,6 +16,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 func key(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
@@ -105,5 +107,33 @@ func TestTerminalSanitization(t *testing.T) {
 	input := "name\x1b[2J\x1b]0;title\x07\n\r\u202e\x00tail"
 	if got := safe(input); got != "nametail" {
 		t.Fatalf("unsafe terminal representation: %q", got)
+	}
+}
+
+func TestResourceRefreshKeepsIdentityAndDiscardsOldReply(t *testing.T) {
+	m := New(t.Context(), nil, "Fixture fleet")
+	e := fleet.Entry{ID: fleet.ID{Source: "/fixture", Context: "context"}}
+	m.fleetRows = []fleet.Entry{e}
+	m.browser = &resourceView{
+		collection: resource.Collection{Kind: resource.Pods},
+		inventory: kube.Inventory{Objects: []resource.Object{
+			{Key: resource.Key{UID: "uid-a", Name: "demo", Namespace: "ops"}},
+			{Key: resource.Key{UID: "uid-b", Name: "worker", Namespace: "ops"}},
+		}},
+		selected: 1,
+	}
+	m.resourceSeq = 2
+	old := resourceReply{seq: 1, target: e.ID, inventory: kube.Inventory{State: kube.Forbidden}}
+	m.applyResource(old)
+	if len(m.browser.inventory.Objects) != 2 {
+		t.Fatal("late result replaced a newer view")
+	}
+	next := resourceReply{seq: 2, target: e.ID, inventory: kube.Inventory{State: kube.Responded, Objects: []resource.Object{
+		{Key: resource.Key{UID: "uid-b", Name: "worker", Namespace: "ops"}},
+		{Key: resource.Key{UID: "uid-a", Name: "demo", Namespace: "ops"}},
+	}}}
+	m.applyResource(next)
+	if m.browser.selected != 0 || m.browser.inventory.Objects[0].UID != "uid-b" {
+		t.Fatal("refresh did not preserve the selected UID")
 	}
 }

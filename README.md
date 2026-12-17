@@ -1,4 +1,4 @@
-# OK Fleet · Run 2
+# OK Fleet · Run 3
 
 One Terminal. Any Cluster.
 
@@ -43,3 +43,9 @@ Use Tab to change focus and the arrow keys to select a target. Enter opens targe
 After confirmation, the app polls the exact reviewed HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
 
 Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked.
+
+## Resource explorer
+
+Press `x` to browse Pods, or select a resource in the command palette. Use `[` and `]` for Pods, Nodes, Deployments, Services, Namespaces and CRDs. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. Press `n` in a namespaced view to enter a namespace. A blank entry requests all namespaces. A forbidden list remains visible as a forbidden result. Use `r` to refresh and Esc to return.
+
+For an approved custom resource, provide `--allow-crd GROUP/VERSION/RESOURCE@namespaced` or `@cluster`. In a CRD detail, select a served version and press `v` to browse allowed instances. A custom-resource instance exposes only identity and creation time. If definitions are forbidden, configured groups can use their version discovery endpoints for a metadata-only catalog. Kubernetes RBAC must also grant each selected resource and scope.

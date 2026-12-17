@@ -63,6 +63,9 @@ func (m *Model) title() string {
 		if m.detail {
 			title = "Target health"
 		}
+		if m.browser != nil {
+			title = "Resource explorer"
+		}
 	case palette:
 		title = "Command palette"
 	case review:
@@ -280,10 +283,13 @@ func (m *Model) reviewLines(e fleet.Entry) []string {
 func (m *Model) footer() string {
 	switch m.screen {
 	case dashboard:
-		if m.width < 76 {
-			return "Tab Focus  Enter Open  c Contexts  : Menu  f Full  r Retry"
+		if m.browser != nil {
+			return m.resourceFooter()
 		}
-		return "Tab Focus   Enter Open   c Contexts   : Commands   f Fullscreen   r Retry"
+		if m.width < 76 {
+			return "Tab Focus  Enter Open  x Resources  c Contexts  : Menu  f Full  r Retry"
+		}
+		return "Tab Focus   Enter Open   x Resources   c Contexts   : Commands   f Fullscreen   r Retry"
 	case palette:
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case review:

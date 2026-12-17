@@ -6,6 +6,7 @@ import (
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 type App struct {
@@ -21,6 +22,7 @@ type Catalog struct {
 	registry *fleet.Registry
 	slots    chan struct{}
 	targets  map[fleet.ID]chan struct{}
+	custom   []resource.CustomKey
 }
 
 func (a *App) Discover(ctx context.Context) (*Catalog, error) {
@@ -33,7 +35,7 @@ func (a *App) Discover(ctx context.Context) (*Catalog, error) {
 	for _, e := range entries {
 		targets[e.ID] = make(chan struct{}, 1)
 	}
-	return &Catalog{registry: discovered, slots: a.slots, targets: targets}, nil
+	return &Catalog{registry: discovered, slots: a.slots, targets: targets, custom: a.input.Custom}, nil
 }
 
 func (c *Catalog) Search(query string) []fleet.Entry { return c.registry.Search(query) }
@@ -60,7 +62,7 @@ func (c *Catalog) Approve(ctx context.Context, e fleet.Entry) (*Session, error) 
 	if err != nil {
 		return nil, err
 	}
-	client, err := kube.New(m)
+	client, err := kube.New(m, c.custom...)
 	if err != nil {
 		return nil, err
 	}
@@ -129,4 +131,16 @@ func (s *Session) read(ctx context.Context, run func(context.Context)) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Session) Inventory(ctx context.Context, collection resource.Collection, scope resource.Scope) (kube.Inventory, error) {
+	var result kube.Inventory
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.Inventory(ctx, collection, scope) })
+	return result, err
+}
+
+func (s *Session) Object(ctx context.Context, collection resource.Collection, key resource.Key) (kube.Details, error) {
+	var result kube.Details
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.Object(ctx, collection, key) })
+	return result, err
 }

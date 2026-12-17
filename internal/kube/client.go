@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/resource"
 	"golang.org/x/time/rate"
 	kubever "k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apimachinery/pkg/version"
@@ -51,12 +53,13 @@ type Client struct {
 	endpoint  url.URL
 	routes    routes
 	namespace string
+	custom    []resource.CustomKey
 	http      *http.Client
 	transport *http.Transport
 	limiter   *rate.Limiter
 }
 
-func New(m fleet.Material) (*Client, error) {
+func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	endpoint, err := url.Parse(m.Server)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" ||
 		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.RawPath != "" || endpoint.Fragment != "" {
@@ -64,6 +67,12 @@ func New(m fleet.Material) (*Client, error) {
 	}
 	if len(validation.IsDNS1123Label(m.Namespace)) != 0 {
 		return nil, errors.New("The reviewed namespace is invalid.")
+	}
+	custom = slices.Clone(custom)
+	for _, key := range custom {
+		if !key.Valid() {
+			return nil, errors.New("An invalid custom resource was configured.")
+		}
 	}
 	paths := routes{
 		version:     endpoint.Path + "/version",
@@ -98,14 +107,14 @@ func New(m fleet.Material) (*Client, error) {
 		return nil, errors.New("The reviewed authentication settings could not be used.")
 	}
 	client := &http.Client{
-		Transport: readPolicy{origin: *endpoint, routes: paths, next: auth},
+		Transport: readPolicy{origin: *endpoint, routes: paths, explorer: true, custom: custom, next: auth},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 		Timeout: Timeout,
 	}
 	return &Client{
-		endpoint: *endpoint, routes: paths, namespace: m.Namespace, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
+		endpoint: *endpoint, routes: paths, namespace: m.Namespace, custom: custom, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
 	}, nil
 }
 

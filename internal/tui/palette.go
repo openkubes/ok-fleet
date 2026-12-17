@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 type command struct {
@@ -23,12 +24,20 @@ func (m *Model) commands() []command {
 			return nil
 		}})
 	}
+	if m.activeID().Source != "" {
+		for _, kind := range resource.Builtins() {
+			cmds = append(cmds, command{"Browse " + string(kind), func() tea.Cmd {
+				return m.openResource(resource.Collection{Kind: kind})
+			}})
+		}
+	}
 	if _, ok := m.monitor.Status(m.activeID()); ok {
 		cmds = append(cmds,
-			command{"Selected target health", func() tea.Cmd { return m.dashboardKey("enter") }},
+			command{"Selected target health", func() tea.Cmd { m.leaveResources(); return m.dashboardKey("enter") }},
 			command{"Retry selected target", func() tea.Cmd { return m.dashboardKey("r") }},
 			command{"Stop monitoring selected target", func() tea.Cmd {
 				m.monitor.Remove(m.activeID())
+				m.resetResource()
 				return m.schedule()
 			}},
 		)

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -81,5 +83,30 @@ func TestListQueryAndNamespaceAllowlist(t *testing.T) {
 	}
 	if !r.allows(r.nodes, "continue=valid%2Btoken%3D&limit=250") || !r.allows(r.deployments, "limit=250") {
 		t.Fatal("declared lists should accept bounded pagination")
+	}
+}
+
+func TestExplorerGuardExactResources(t *testing.T) {
+	host, err := url.Parse("https://unit.invalid/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := readPolicy{origin: *host, explorer: true, custom: []resource.CustomKey{
+		{Group: "fleet.example.test", Version: "v1", Plural: "widgets", Namespaced: true},
+	}}
+	for _, path := range []string{
+		"/p/api/v1/namespaces/ops/secrets", "/p/api/v1/namespaces/ops/pods/demo/log",
+		"/p/api/v1/namespaces/ops/pods/demo/exec", "/p/api/v1/namespaces/ops/pods/demo/status",
+		"/p/apis/fleet.example.test/v2/namespaces/ops/widgets", "/wrong/api/v1/pods",
+		"/p/apis/fleet.example.test/v1/widgets/demo", "/p/apis/rbac.authorization.k8s.io/v1/clusterroles",
+	} {
+		if r.inventoryRoute(path, "") || r.inventoryRoute(path, "limit=250") {
+			t.Fatalf("allowed unexpected explorer path %q", path)
+		}
+	}
+	if !r.inventoryRoute("/p/api/v1/pods", "limit=250") || !r.inventoryRoute("/p/api/v1/namespaces/ops/pods/demo", "") ||
+		!r.inventoryRoute("/p/apis/fleet.example.test/v1", "") ||
+		r.inventoryRoute("/p/api/v1/namespaces/ops/pods/demo", "limit=250") {
+		t.Fatal("list, scoped detail or discovery policy did not match contract")
 	}
 }

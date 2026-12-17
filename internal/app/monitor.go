@@ -75,6 +75,14 @@ func NewMonitor() *Monitor {
 	return &Monitor{targets: make(map[fleet.ID]*watched)}
 }
 
+// Session returns the approved read session for a foreground view.
+func (m *Monitor) Session(id fleet.ID) *Session {
+	if t := m.targets[id]; t != nil {
+		return t.session
+	}
+	return nil
+}
+
 func (m *Monitor) Count() int { return len(m.targets) }
 
 func (m *Monitor) Status(id fleet.ID) (Status, bool) {
