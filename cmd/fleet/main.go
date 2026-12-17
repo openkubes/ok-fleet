@@ -1,0 +1,84 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/app"
+	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/tui"
+)
+
+var productName = "OK Fleet"
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, input io.Reader, output io.Writer) error {
+	var paths fleet.Inputs
+	flags := flag.NewFlagSet("fleet", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Func("kubeconfig", "Approved kubeconfig file, repeatable", func(s string) error {
+		if s == "" {
+			return errors.New("empty path")
+		}
+		paths.Files = append(paths.Files, s)
+		return nil
+	})
+	flags.Func("directory", "Approved directory of kubeconfigs, repeatable", func(s string) error {
+		if s == "" {
+			return errors.New("empty path")
+		}
+		paths.Directories = append(paths.Directories, s)
+		return nil
+	})
+	flags.Func("alias", "Alias in the form NAME=FILE#CONTEXT, repeatable", func(s string) error {
+		name, spec, ok := strings.Cut(s, "=")
+		file, key, scoped := strings.Cut(spec, "#")
+		if !ok || !scoped || name == "" || file == "" || key == "" {
+			return errors.New("invalid alias")
+		}
+		paths.Aliases = append(paths.Aliases, fleet.Alias{Name: name, File: file, Context: key})
+		return nil
+	})
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
+		fmt.Fprintln(output, "  --kubeconfig FILE          Add an approved kubeconfig file")
+		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")
+		fmt.Fprintln(output, "  --alias NAME=FILE#CONTEXT   Label an exact file and context")
+		return nil
+	}
+	if err != nil || flags.NArg() != 0 {
+		return errors.New("Invalid options. Use --help for the supported flags.")
+	}
+	if len(paths.Files)+len(paths.Directories) == 0 {
+		if candidates, set := os.LookupEnv("KUBECONFIG"); set {
+			paths.Files = filepath.SplitList(candidates)
+		} else if home, err := os.UserHomeDir(); err == nil {
+			paths.Files = []string{filepath.Join(home, ".kube", "config")}
+		}
+	}
+	model := tui.New(ctx, app.New(paths), productName)
+	defer model.Close()
+	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
+	if _, err := program.Run(); err != nil && ctx.Err() == nil {
+		return errors.New("Could not run the terminal interface.")
+	}
+	return nil
+}

@@ -1,0 +1,119 @@
+// Package app connects the discovery registry to explicitly trusted sessions.
+package app
+
+import (
+	"context"
+
+	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/kube"
+)
+
+type App struct {
+	input fleet.Inputs
+	slots chan struct{}
+}
+
+func New(input fleet.Inputs) *App {
+	return &App{input: input, slots: make(chan struct{}, 4)}
+}
+
+type Catalog struct {
+	registry *fleet.Registry
+	slots    chan struct{}
+	targets  map[fleet.ID]chan struct{}
+}
+
+func (a *App) Discover(ctx context.Context) (*Catalog, error) {
+	discovered, err := fleet.Scan(ctx, a.input)
+	if err != nil {
+		return nil, err
+	}
+	entries := discovered.Search("")
+	targets := make(map[fleet.ID]chan struct{}, len(entries))
+	for _, e := range entries {
+		targets[e.ID] = make(chan struct{}, 1)
+	}
+	return &Catalog{registry: discovered, slots: a.slots, targets: targets}, nil
+}
+
+func (c *Catalog) Search(query string) []fleet.Entry { return c.registry.Search(query) }
+func (c *Catalog) Issues() []fleet.Issue             { return c.registry.Issues() }
+
+type Session struct {
+	entry    fleet.Entry
+	catalog  *Catalog
+	client   *kube.Client
+	lifetime context.Context
+	cancel   context.CancelFunc
+}
+
+// Approve is the trust boundary for an explicit confirmation. It checks the
+// reviewed revision and prepares a session without dialing any endpoint.
+func (c *Catalog) Approve(ctx context.Context, e fleet.Entry) (*Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, ok := c.targets[e.ID]; !ok || e.Blocked != "" {
+		return nil, fleet.ErrBlocked
+	}
+	m, err := c.registry.OpenMaterial(e)
+	if err != nil {
+		return nil, err
+	}
+	client, err := kube.New(m)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		client.Close()
+		return nil, err
+	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	return &Session{entry: e, catalog: c, client: client, lifetime: lifetime, cancel: cancel}, nil
+}
+
+func (s *Session) Close() {
+	s.cancel()
+	s.client.Close()
+}
+
+// Probe checks the trust revision after waiting for capacity and before any
+// request. A changed source invalidates the session even when the name matches.
+func (s *Session) Probe(ctx context.Context) (kube.Result, error) {
+	if err := s.lifetime.Err(); err != nil {
+		return kube.Result{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.lifetime, cancel)
+	defer stop()
+	target := s.catalog.targets[s.entry.ID]
+	select {
+	case target <- struct{}{}:
+		defer func() { <-target }()
+	case <-ctx.Done():
+		return kube.Result{}, ctx.Err()
+	}
+	select {
+	case s.catalog.slots <- struct{}{}:
+		defer func() { <-s.catalog.slots }()
+	case <-ctx.Done():
+		return kube.Result{}, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return kube.Result{}, err
+	}
+	if err := s.catalog.registry.Validate(s.entry); err != nil {
+		s.Close()
+		return kube.Result{}, err
+	}
+	result := s.client.Probe(ctx)
+	if err := ctx.Err(); err != nil {
+		return kube.Result{}, err
+	}
+	if err := s.catalog.registry.Validate(s.entry); err != nil {
+		s.Close()
+		return kube.Result{}, err
+	}
+	return result, nil
+}

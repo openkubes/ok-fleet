@@ -1,0 +1,492 @@
+package app_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openkubes/ok-fleet/internal/app"
+	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/kube"
+)
+
+type observation struct {
+	method, path, account, cert string
+}
+
+func observe(r *http.Request) observation {
+	o := observation{method: r.Method, path: r.URL.Path, account: r.Header.Get("Authorization")}
+	if r.TLS != nil && len(r.TLS.PeerCertificates) != 0 {
+		o.cert = r.TLS.PeerCertificates[0].Subject.CommonName
+	}
+	return o
+}
+
+func writeVersion(w http.ResponseWriter) { fmt.Fprint(w, `{"gitVersion":"v1.37.4+fixture"}`) }
+
+func write(t *testing.T, path string, body []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withSource(t *testing.T, dir, file, endpoint string, ca []byte, auth string) string {
+	t.Helper()
+	path := filepath.Join(dir, file)
+	if len(ca) != 0 {
+		caFile := file + ".ca.pem"
+		write(t, filepath.Join(dir, caFile), ca)
+		endpoint += "\n    certificate-authority: " + caFile
+	}
+	write(t, path, fmt.Appendf(nil, `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: %s
+users:
+- name: viewer
+  user:
+%s
+contexts:
+- name: shared
+  context: {cluster: c, user: viewer, namespace: ops}
+current-context: elsewhere
+`, endpoint, auth))
+	return path
+}
+
+func serverCA(s *httptest.Server) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+}
+
+type inventoryItem struct {
+	hash [32]byte
+	mode os.FileMode
+}
+
+func inventory(t *testing.T, dir string) map[string]inventoryItem {
+	t.Helper()
+	out := make(map[string]inventoryItem)
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		info, err := file.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[file.Name()] = inventoryItem{hash: sha256.Sum256(b), mode: info.Mode()}
+	}
+	return out
+}
+
+func discover(t *testing.T, files ...string) *app.Catalog {
+	t.Helper()
+	catalog, err := app.New(fleet.Inputs{Files: files}).Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Issues()) != 0 || len(catalog.Search("")) != len(files) {
+		t.Fatalf("unexpected discovery issues: %+v", catalog.Issues())
+	}
+	return catalog
+}
+
+func approve(t *testing.T, catalog *app.Catalog, entry fleet.Entry) *app.Session {
+	t.Helper()
+	s, err := catalog.Approve(t.Context(), entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestTrustAndIsolatedStaticCredentials(t *testing.T) {
+	dir := t.TempDir()
+	tokenRequests, certRequests := make(chan observation, 8), make(chan observation, 8)
+	tokenServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenRequests <- observe(r)
+		writeVersion(w)
+	}))
+	t.Cleanup(tokenServer.Close)
+	mtls := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		certRequests <- observe(r)
+		writeVersion(w)
+	}))
+	mtls.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientCertificate(t, dir)}
+	mtls.StartTLS()
+	t.Cleanup(mtls.Close)
+
+	tokenFile := withSource(t, dir, "a.yaml", tokenServer.URL+"/api-prefix", serverCA(tokenServer), "    token: token-A")
+	certFile := withSource(t, dir, "b.yaml", mtls.URL, serverCA(mtls), "    client-certificate: viewer.crt\n    client-key: viewer.key")
+	write(t, filepath.Join(dir, "token.txt"), []byte(" token-C\n"))
+	secondTokenFile := withSource(t, dir, "c.yaml", tokenServer.URL+"/api-prefix", serverCA(tokenServer), "    tokenFile: token.txt")
+	baseline := inventory(t, dir)
+	catalog := discover(t, tokenFile, certFile, secondTokenFile)
+	entries := catalog.Search("shared")
+	if len(entries) != 3 || len(tokenRequests)+len(certRequests) != 0 {
+		t.Fatal("discovery lost duplicate contexts or contacted an endpoint")
+	}
+	for _, e := range entries {
+		if !e.Duplicate {
+			t.Fatal("repeated context name not marked")
+		}
+	}
+	sessions := make([]*app.Session, 0, len(entries))
+	for _, e := range entries {
+		sessions = append(sessions, approve(t, catalog, e))
+	}
+	if len(tokenRequests)+len(certRequests) != 0 {
+		t.Fatal("static credential setup contacted an endpoint")
+	}
+	for i, s := range sessions {
+		result, err := s.Probe(t.Context())
+		if err != nil || result.State != kube.Responded || result.Version != "v1.37.4+fixture" {
+			t.Fatalf("probe %d = %+v, %v", i, result, err)
+		}
+	}
+	if len(tokenRequests) != 2 || len(certRequests) != 1 {
+		t.Fatalf("unexpected request counts: %d token, %d mTLS", len(tokenRequests), len(certRequests))
+	}
+	for _, want := range []string{"Bearer token-A", "Bearer token-C"} {
+		o := <-tokenRequests
+		if o.method != http.MethodGet || o.path != "/api-prefix/version" || o.account != want || o.cert != "" {
+			t.Fatal("token probe used the wrong method, route or account")
+		}
+	}
+	o := <-certRequests
+	if o.method != http.MethodGet || o.path != "/version" || o.account != "" || o.cert != "fixture-viewer" {
+		t.Fatal("mTLS probe used the wrong method, route or certificate")
+	}
+	after := inventory(t, dir)
+	if len(after) != len(baseline) {
+		t.Fatal("fixture directory inventory changed")
+	}
+	for name, old := range baseline {
+		if after[name] != old {
+			t.Fatalf("file hash or mode changed: %s", name)
+		}
+	}
+	t.Log("three same-name targets, two token accounts on one origin, one mTLS account, only GET version, unchanged fixture hashes and modes")
+}
+
+func clientCertificate(t *testing.T, dir string) *x509.CertPool {
+	t.Helper()
+	now := time.Now()
+	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fixture-client-ca"}, IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, root, root, caPub, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPub, certKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "fixture-viewer"},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, cert, ca, certPub, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(certKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "viewer.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}))
+	write(t, filepath.Join(dir, "viewer.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	return pool
+}
+
+func TestChangeInvalidatesReviewedAndTrustedTargets(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeVersion(w)
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	path := withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: original")
+	baseline := inventory(t, dir)
+	catalog := discover(t, path)
+	e := catalog.Search("")[0]
+	session := approve(t, catalog, e)
+	withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: changed")
+	if _, err := catalog.Approve(t.Context(), e); !errors.Is(err, fleet.ErrChanged) {
+		t.Fatalf("approval accepted an outdated review: %v", err)
+	}
+	if _, err := session.Probe(t.Context()); !errors.Is(err, fleet.ErrChanged) {
+		t.Fatalf("outdated session result = %v", err)
+	}
+	if _, err := session.Probe(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("invalidated session remained usable: %v", err)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("an outdated revision made a request")
+	}
+	withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: original")
+	if restored := inventory(t, dir); !maps.Equal(baseline, restored) {
+		t.Fatal("edited fixture was not restored")
+	}
+}
+
+func TestChangedRevisionDiscardsInFlightResult(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+			writeVersion(w)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	path := withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: original")
+	baseline := inventory(t, dir)
+	catalog := discover(t, path)
+	session := approve(t, catalog, catalog.Search("")[0])
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := session.Probe(ctx)
+		finished <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("fixture probe did not start")
+	}
+	withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: replacement")
+	close(release)
+	if err := <-finished; !errors.Is(err, fleet.ErrChanged) {
+		t.Fatalf("outdated API response was accepted: %v", err)
+	}
+	withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: original")
+	if !maps.Equal(baseline, inventory(t, dir)) {
+		t.Fatal("edited fixture was not restored")
+	}
+}
+
+func TestVersionResponseClassificationAndNoRedirect(t *testing.T) {
+	var destinationCalls atomic.Int32
+	destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		destinationCalls.Add(1)
+		writeVersion(w)
+	}))
+	t.Cleanup(destination.Close)
+	var badRequests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/version") || r.URL.RawQuery != "" {
+			badRequests.Add(1)
+		}
+		switch r.URL.Path {
+		case "/redirect/version":
+			http.Redirect(w, r, destination.URL+"/version", http.StatusFound)
+		case "/local-redirect/version":
+			http.Redirect(w, r, "/should-not-follow/version", http.StatusTemporaryRedirect)
+		case "/auth/version":
+			w.WriteHeader(401)
+		case "/denied/version":
+			w.WriteHeader(403)
+		case "/throttled/version":
+			w.WriteHeader(429)
+		case "/failed/version":
+			w.WriteHeader(503)
+		case "/excess/version":
+			fmt.Fprint(w, strings.Repeat("x", 70<<10))
+		default:
+			badRequests.Add(1)
+			writeVersion(w)
+		}
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	cases := map[string]kube.State{
+		"redirect": kube.Redirect, "local-redirect": kube.Redirect,
+		"auth": kube.Unauthorized, "denied": kube.Forbidden, "throttled": kube.Throttled,
+		"failed": kube.Unavailable, "excess": kube.Unexpected, "untrusted-tls": kube.TLSRejected,
+	}
+	for name, expected := range cases {
+		t.Run(name, func(t *testing.T) {
+			var ca []byte
+			if name != "untrusted-tls" {
+				ca = serverCA(server)
+			}
+			path := withSource(t, dir, name+".yaml", server.URL+"/"+name, ca, "    token: fixture")
+			c := discover(t, path)
+			res, err := approve(t, c, c.Search("")[0]).Probe(t.Context())
+			if err != nil || res.State != expected {
+				t.Fatalf("state %+v, %v; want %s", res, err, expected)
+			}
+		})
+	}
+	if destinationCalls.Load() != 0 || badRequests.Load() != 0 {
+		t.Fatal("a request escaped its exact read-only route or followed a redirect")
+	}
+}
+
+func TestFleetBudgetWithStalledTarget(t *testing.T) {
+	started := make(chan struct{})
+	exited := make(chan struct{})
+	var active, maxActive, bad atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		concurrent := active.Add(1)
+		defer active.Add(-1)
+		for peak := maxActive.Load(); concurrent > peak && !maxActive.CompareAndSwap(peak, concurrent); peak = maxActive.Load() {
+		}
+		prefix := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/version")
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+prefix || r.URL.RawQuery != "" {
+			bad.Add(1)
+		}
+		if prefix == "stalled" {
+			close(started)
+			<-r.Context().Done()
+			close(exited)
+			return
+		}
+		time.Sleep(45 * time.Millisecond)
+		writeVersion(w)
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	var files []string
+	for i := range 11 {
+		route := "stalled"
+		if i != 0 {
+			route = fmt.Sprintf("ready-%02d", i)
+		}
+		files = append(files, withSource(t, dir, fmt.Sprintf("%02d.yaml", i),
+			server.URL+"/"+route, serverCA(server), "    token: "+route))
+	}
+	catalog := discover(t, files...)
+	entries := catalog.Search("")
+	sessions := make([]*app.Session, 0, len(entries))
+	for _, e := range entries {
+		sessions = append(sessions, approve(t, catalog, e))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 11*time.Second)
+	defer cancel()
+	stalled := make(chan kube.State, 1)
+	start := time.Now()
+	go func() {
+		result, _ := sessions[0].Probe(ctx)
+		stalled <- result.State
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("stalled fixture did not start")
+	}
+	type measured struct {
+		result kube.Result
+		err    error
+		at     time.Duration
+	}
+	results := make(chan measured, 10)
+	var wg sync.WaitGroup
+	for _, session := range sessions[1:] {
+		wg.Go(func() {
+			result, err := session.Probe(ctx)
+			results <- measured{result, err, time.Since(start)}
+		})
+	}
+	wg.Wait()
+	close(results)
+	count, first, last := 0, 10*time.Second, time.Duration(0)
+	for r := range results {
+		if r.err != nil || r.result.State != kube.Responded {
+			t.Fatalf("healthy fixture result: %+v", r)
+		}
+		first, last, count = min(first, r.at), max(last, r.at), count+1
+	}
+	if count != 10 || first > 2*time.Second || last > 10*time.Second {
+		t.Fatalf("healthy fixture budget: %d, first %v, last %v", count, first, last)
+	}
+	if state := <-stalled; state != kube.TimedOut || time.Since(start) > 6*time.Second {
+		t.Fatalf("stalled fixture = %s after %v", state, time.Since(start))
+	}
+	select {
+	case <-exited:
+	case <-ctx.Done():
+		t.Fatal("server did not observe cancellation")
+	}
+	if bad.Load() != 0 || maxActive.Load() > 4 || maxActive.Load() < 2 {
+		t.Fatalf("unexpected egress or concurrency: bad=%d, peak=%d", bad.Load(), maxActive.Load())
+	}
+	// The stalled handler decrements on return, after signalling cancellation.
+	wait := time.NewTimer(time.Second)
+	defer wait.Stop()
+	for active.Load() != 0 {
+		select {
+		case <-wait.C:
+			t.Fatal("in-flight handler count failed to return to baseline")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	t.Logf("%d responsive fixtures, first %v, last %v, stalled %v, peak %d, in-flight restored to 0",
+		count, first.Round(time.Millisecond), last.Round(time.Millisecond), time.Since(start).Round(time.Millisecond), maxActive.Load())
+}
+
+func TestOfflineEndpointAndCancelledSession(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "https://" + listener.Addr().String()
+	listener.Close()
+	p := withSource(t, t.TempDir(), "offline.yaml", endpoint, nil, "    token: fixture")
+	c := discover(t, p)
+	s := approve(t, c, c.Search("")[0])
+	if result, err := s.Probe(t.Context()); err != nil || result.State != kube.Offline {
+		t.Fatalf("closed listener result %+v, %v", result, err)
+	}
+	s.Close()
+	if _, err := s.Probe(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed session was not cancelled: %v", err)
+	}
+}
