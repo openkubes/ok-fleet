@@ -1,0 +1,70 @@
+# OK Fleet — Product & Engineering Specification v0.1
+
+**One Terminal. Any Cluster.** | CLI: `okf` | Go | 2026-12-17
+Owner-approved product direction; architecture proposals and unresolved evidence gates are explicitly marked. Jira: https://kubernauts.atlassian.net/browse/OK-259. This document authorizes discovery only, not implementation or publication.
+
+## Product and scope
+Independent community-oriented open-source Kubernetes fleet TUI. Local-first, agentless, vendor/distribution-neutral; no OpenKubes, OK AI or Kubernautic dependency, backend, database, mandatory telemetry or account. Use native Kubernetes APIs and existing trusted kubeconfigs. KISS, evidence-driven engineering. Familiar operational depth of K9s with context discovery and persistent fleet awareness. MVP WP01–03 plus owner-approved read-only metrics, sorting and filtering. Pods, containers, nodes, deployments, services, namespaces and CRD discovery/exploration subject to explicit resource allowlist. Logs/events/describe beyond basic structured details, exec, mutations, cross-fleet resource search, AI, governance and portal integration are deferred to WP04–08; no write-capable actions approved.
+
+## Discovery and decision gates
+Compare Kubeswitch, K9s, kubectx, Kubie, k8s-flock, k10s, KDash, Kubetui and Headlamp. Evaluate existing toolchain, adapter, fork and independent build using workflow evidence, maintenance, security, dependencies and license obligations. Preliminary preference: independent Go application using established libraries, not a fork. Verify upstream versions, source/license/NOTICE and transitive dependencies; Apache-2.0 candidate only, MIT UI libraries candidate only. Investigate reported OKFleet and okf naming overlaps with Open Knowledge Format, package namespaces and trademark registers; no clearance claimed. Keep working names until owner decision. No final licensing or publication without explicit GO.
+
+## Architecture (proposed)
+Modular monolith, small idiomatic Go interfaces at actual boundaries, no speculative plugin framework. Candidate stack: client-go, Bubble Tea, Lip Gloss, Bubbles; pin versions after review.
+- cmd/okf: entry point; internal/app: orchestration; internal/tui: views, components, navigation.
+- internal/fleet: discovery, alias and identity registry; internal/kube: isolated clients and API access; internal/resource: typed resource models and allowlisted providers.
+- internal/metrics: normalization and aggregation; internal/query: reusable typed sorting/filtering; internal/config: local preferences; internal/security: trust and request policy.
+- UI consumes snapshots and commands, never raw Kubernetes clients. New resource views and metric columns should reuse table, query and formatting components; keep dependency graph acyclic. Use context cancellation, bounded worker pools, per-client QPS/burst and timeouts, lazy resource loading and bounded watches; avoid fleet-wide unbounded informers. Independent error states and immutable snapshots; test with fake clients and clocks.
+
+## UI/UX contract
+Keyboard-first, information-dense, persistent target breadcrumb (cluster/context, namespace, resource), explicit read-only indicator, fleet sidebar, fullscreen toggle, responsive terminal widths, light/dark/monochrome support. Status uses text/symbols as well as color. Candidate palette: canvas #0d1117, accent #5eead4, healthy #4ade80, warning #fbbf24, critical #f87171, neutral #94a3b8. Preserve selection by resource identity during refresh and sorting. Never hide target identity in fullscreen. Configurable columns and stable numeric sorting; show active filter/sort and sample age. Proposed keys: Tab focus, arrows navigate, / filter, Enter details, Esc back, : command palette, s sort, m metrics, f fullscreen, ? help, q quit. Command palette only exposes approved actions.
+
+### Screen map and illustrative wireframes (fictional data)
+```text
+okf | One Terminal. Any Cluster.                         READ ONLY
+FLEET             FLEET OVERVIEW
+> dev-local       CLUSTER       CPU/ALLOC MEM/ALLOC  NODES  STATE
+  staging         dev-local          17%       50%    1/1   Healthy
+  prod-eu         staging            32%       56%    3/3   Healthy
+  edge-01         prod-eu            72%       88%    5/5   Degraded
+                  edge-01             NA        NA     --   Unreachable
+Tab Focus | / Search | Enter Explore | ? Help
+```
+```text
+okf | prod-eu / All namespaces / Pods                     READ ONLY
+FLEET          CPU 72% | MEM 88% | READY 23/24
+> prod-eu      NAMESPACE NAME       READY STATUS   RST CPU  %C/R %C/L MEM    %M/R %M/L
+  staging      ai        worker     1/1   Running    2 980m 196%  98%  950Mi 186%  93%
+  edge-01      default   redis      1/1   Running    0  25m  25%   5%  120Mi  47%  23%
+RESOURCES      default   nginx      1/1   Running    0  10m  10%   --   64Mi  25%   --
+  Overview     Sort: CPU/Request DESC | Metrics age: 12s
+  Nodes        / Filter | s Sort | m Metrics | Enter Details | f Fullscreen
+> Pods
+  Deployments
+  Services
+  Namespaces
+  CRDs
+```
+```text
+Pod details | prod-eu / ai / worker                         READ ONLY
+Container worker | Running | Ready 1/1 | Restarts 2
+             USAGE      REQUEST     LIMIT      %REQUEST  %LIMIT
+CPU          980m       500m        1000m          196%     98%
+Memory       950Mi      512Mi       1024Mi         186%     93%
+CPU [###################.] 98% limit
+MEM [##################..] 93% limit
+Conditions | container list | sample age | Esc Back
+```
+Context explorer: search aliases and source paths, display context/cluster/user identity, trust state, collision warnings; explicit selection. Command palette: searchable resource/navigation commands, scoped to current target; fleet-wide resource search deferred. Loading, empty, forbidden, unauthorized, offline, stale and partial states must be distinct; show retry without blocking other clusters. Health is not API reachability: distinguish healthy, degraded, unreachable, unauthorized, unknown and stale; document evidence and coverage. Narrow terminals prioritize target/status and allow horizontal scrolling or column presets; fullscreen retains breadcrumb. Metrics view exposes absolute usage/request/limit columns. Operations view defaults to usage and all four ratios plus namespace/name/ready/status/restarts. Sort menu supports ascending/descending; filters by name, namespace, status and quick filters: CPU/MEM over request (>100%), near limit (proposed configurable >=90%), missing requests/limits, restarts and unhealthy. Missing values always last, stable tie-break by identity. No claim that threshold implies actual failure.
+
+## Metrics contract
+CPU usage from metrics.k8s.io (rate over reported window, millicores); memory working set from same API (bytes, display Mi/Gi). Requests/limits from admitted Pod/container specs. %CPU/R = usage/request*100; %CPU/L = usage/limit*100; %MEM/R and %MEM/L analogously. Compute using normalized unrounded quantities; round only display. Ratios above 100 allowed. Missing or zero denominator: unset/undefined, not zero; missing metrics: N/A; stale sample explicitly marked. Container-level ratios and pod-level ratio of sums over matching complete container coverage; do not silently treat missing/unlimited containers as zero or sum percentages. Review init/sidecar, pod-level resources, overhead and partial metrics semantics against supported Kubernetes versions; distinguish effective scheduling requests from observed-container totals. Node and fleet usage relative to allocatable, aggregate weighted by summed allocatable over matching observed nodes; report coverage, do not claim complete health on partial data. Node requests/limits allocation may be shown separately with explicit denominator. No Prometheus requirement, no historical charts in MVP. CPU near limit does not prove throttling; memory near limit is risk signal, not OOM evidence. Test absent metrics API, forbidden, stale, zero, partial, multi-container, unit conversion and >100% cases.
+
+## Security model
+Trust configuration explicitly before connecting or executing credential plugins; bounded discovery of user-approved paths, no blind recursive execution, inspect exec/auth config and file references, never log secrets. Respect normal TLS validation, do not silently accept insecure configs. Distinct identity by source/context and resolved target, aliases not identity; collisions visible. Independent client configs, no global current-context or kubeconfig writes, no credential persistence. Exec auth may have external side effects; document and require trust. Read-only application policy plus least-privilege RBAC; explicit resource/verb/subresource allowlist, deny mutations, exec/attach/portforward/proxy and secret access; arbitrary CRD data not automatically safe. Review transport enforcement including discovery and watch paths; no generic write interface exposed to UI. No production changes. Redact logs, errors and evidence.
+
+## Acceptance and roadmap
+Run 0: consolidate discovery, evidence-backed competitive/reuse/license/name assessment, architecture/ADR, threat model, UX and metrics review, estimate and GO/NO-GO. Run 1 WP01 discovery/identity/client isolation; Run 2 WP02 fleet dashboard/navigation; Run 3 WP03 resource explorer; Run 4 metrics/sorting/filtering; Run 5 qualification; Run 6 release readiness. Each implementation run requires explicit owner authorization. Proposed tests: 100 local contexts, 10 reachable test clusters, one unreachable cluster cannot block others, duplicate names never misroute, zero mutating requests, unchanged kubeconfig hashes, forbidden actions fail, no dependency on OpenKubes. macOS/Linux first; fixture tests, race tests, integration and visual terminal snapshots at multiple sizes, keyboard workflows and metrics edge cases. Live acceptance proposed on ok-ai and ok-iot only with separately authorized read-only credentials; no production changes. Owner personally accepts UX before implementation and live behavior before release. Preliminary estimate 9–16 person-weeks (12 midpoint before detailed metrics expansion); revise after discovery. Release candidate: reproducible builds, signed artifacts, SBOM, README/demo, contribution guide; no release without GO.
+
+## Codex handoff
+Read this specification and full OK-259. Act as independent Go architect in Run 0. Challenge assumptions, verify sources at exact versions, document unresolved issues, propose minimal architecture and acceptance matrix, reconcile expanded metrics scope with epic, update estimate. Do not invent evidence. Return explicit GO/NO-GO recommendation. No application code, cluster changes, publication, final licensing or subsequent runs without owner approval. Product direction and metrics/sorting requirements are confirmed; package structure, palette, keybindings, thresholds, estimates and technology versions remain proposals. Autonomy is earned, not promised.
