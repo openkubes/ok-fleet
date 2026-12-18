@@ -2,6 +2,7 @@ package topology
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -166,6 +167,81 @@ func RenderTimeline(c ClusterView, width, height int) []string {
 	for _, e := range c.Events {
 		line := fmt.Sprintf("  %s  %-14s %s  %s", e.At.Format("15:04:05"), e.Kind, e.Ref, e.Note)
 		out = append(out, clip(line, width))
+	}
+	if height > 0 && len(out) > height {
+		out = out[:height]
+	}
+	return out
+}
+
+// renderSelector formats a label selector deterministically (sorted keys).
+func renderSelector(sel map[string]string) string {
+	if len(sel) == 0 {
+		return "(none)"
+	}
+	keys := make([]string, 0, len(sel))
+	for k := range sel {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+sel[k])
+	}
+	return strings.Join(parts, " ")
+}
+
+// podsByRevision groups a cluster's pods by revision for per-revision readiness.
+func podsByRevision(c ClusterView) map[string][]Pod {
+	out := map[string][]Pod{}
+	for _, n := range c.Nodes {
+		for _, p := range n.Pods {
+			out[p.Revision] = append(out[p.Revision], p)
+		}
+	}
+	return out
+}
+
+// RenderRollout shows the revision ladder and observed Service endpoint state for
+// blue-green and rolling updates. The active backend comes only from the observed
+// selector and EndpointSlice membership — traffic share is never inferred.
+func RenderRollout(c ClusterView, width, height int) []string {
+	out := []string{clip("ROLLOUT · "+c.Name+" · "+watchLabel(c), width), ""}
+	byRev := podsByRevision(c)
+	for _, w := range c.Workloads {
+		line := fmt.Sprintf("%s/%s  %s  desired %d · updated %d · available %d",
+			w.Namespace, w.Name, w.Strategy, w.Desired, w.Updated, w.Available)
+		if w.Unavailable > 0 {
+			line += fmt.Sprintf(" · unavailable %d", w.Unavailable)
+		}
+		out = append(out, clip(line, width))
+		for _, r := range w.Revisions {
+			out = append(out, clip(fmt.Sprintf("    %-4s %-4s %-18s %-13s desired %d",
+				r.Short, r.Hash, r.Image, r.State, r.Desired), width))
+			if tiles := byRev[r.Short]; len(tiles) > 0 {
+				gs := make([]string, 0, len(tiles))
+				for _, p := range tiles {
+					gs = append(gs, podGlyph(p))
+				}
+				out = append(out, clip("      "+strings.Join(gs, " "), width))
+			}
+		}
+		out = append(out, "")
+	}
+	for _, s := range c.Services {
+		out = append(out, clip(fmt.Sprintf("Service %s/%s", s.Namespace, s.Name), width))
+		out = append(out, clip("  selector  "+renderSelector(s.Selector), width))
+		ep := fmt.Sprintf("  endpoints %d ready → %s", s.ReadyEndpoints(), s.ActiveRev)
+		if s.Switched() {
+			ep += fmt.Sprintf("  (was %s)", s.PrevRev)
+		}
+		out = append(out, clip(ep, width))
+		active := "  active backend  " + s.ActiveRev
+		if s.PrevRev != "" {
+			active += "   previous " + s.PrevRev
+		}
+		out = append(out, clip(active, width))
+		out = append(out, clip("  ⓘ traffic share not inferred — endpoint membership only", width))
 	}
 	if height > 0 && len(out) > height {
 		out = out[:height]

@@ -109,6 +109,29 @@ func TestRenderTimelineShowsEvents(t *testing.T) {
 	}
 }
 
+func TestRenderRolloutBlueGreenShowsObservedSwitch(t *testing.T) {
+	c := BlueGreen().Frames[1].Clusters[0]
+	out := joinLines(RenderRollout(c, 120, 0))
+	for _, want := range []string{
+		"ROLLOUT", "Service shop/checkout", "selector  app=checkout rev=r13",
+		"active backend  r13", "previous r12", "traffic share not inferred", "was r12",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rollout render missing %q\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderRolloutRollingShowsRevisionLadder(t *testing.T) {
+	c := RollingUpdate().Frames[1].Clusters[0]
+	out := strings.ToLower(joinLines(RenderRollout(c, 120, 0)))
+	for _, want := range []string{"web:1.9.0", "web:1.8.3", "rolling", "superseded"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rolling render missing %q\n%s", want, out)
+		}
+	}
+}
+
 func TestClipRuneSafe(t *testing.T) {
 	if got := clip("hello", 10); got != "hello" {
 		t.Errorf("short string should be unchanged, got %q", got)

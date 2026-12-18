@@ -116,9 +116,15 @@ func (m *Model) topologyLines() []string {
 	}
 	avail := max(1, m.panelHeight()-len(head))
 	var body []string
-	if sc.Name == "timeline" && len(m.topo.snap.Clusters) > 0 {
-		body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.width, avail)
-	} else {
+	if len(m.topo.snap.Clusters) > 0 {
+		switch sc.Name {
+		case "timeline":
+			body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.width, avail)
+		case "blue-green", "rolling-update":
+			body = topology.RenderRollout(m.topo.snap.Clusters[0], m.width, avail)
+		}
+	}
+	if body == nil {
 		body = topology.Render(m.topo.snap, m.width, avail)
 	}
 	start := min(m.scroll, max(0, len(body)-avail))
