@@ -1,0 +1,159 @@
+# OK Fleet · Run 5
+
+One Terminal. Any Cluster.
+
+OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet health in a persistent sidebar, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward.
+
+Run 5 implementation and loopback qualification are complete. Personal testing confirmed a live Pod log stream on one cluster. Live acceptance of the other interactive workflows across the fleet remains open. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+
+## Work in the terminal
+
+After [building](#build-and-verify), run the binary from the shell that holds your Kubernetes context.
+
+```sh
+./bin/okf
+# Or choose an existing fleet configuration.
+./bin/okf --config ./fleet.yaml
+```
+
+The header shows the selected target, resource and namespace. The left pane lists cluster health, and the right pane shows the selected resource view. The highlighted indicator shows which pane has focus. The footer lists the keys available in the current view.
+
+| Task | Keys |
+| --- | --- |
+| Switch between the fleet sidebar and the resource pane | Tab, then the arrow keys to select a cluster or resource |
+| Choose a namespace | `n`, type its name, then Enter |
+| Open Pods from a Namespace row or its details | `x` |
+| Find a view or action by name | `:` opens the command palette |
+| Review configured fleet targets | `:config` |
+| Give the resource view the full terminal width | `f` in the resource explorer |
+| Open contextual help or go back | `?` or Esc |
+| Exit | `q` or Ctrl+C |
+
+To follow a workload, select its namespace, highlight the Pod, then press `l` and Enter. In the log view, `f` toggles follow mode, `/` filters the buffered lines and `p` pauses scrolling. Use Left and Right in a resource table to reach columns outside the viewport. The interface adapts when you resize the terminal and supports light, dark and monochrome display.
+
+## Build and verify
+
+Use Go 1.27.5 and Python 3 on macOS or Linux.
+
+```sh
+sh scripts/verify.sh
+mkdir -p bin
+go build -trimpath -o bin/okf ./cmd/fleet
+```
+
+The test suite generates its own kubeconfigs and loopback TLS servers. The executable name is chosen at build time with `-o`. The presentation name defaults to `OK Fleet` and can be set with the Go linker variable `main.productName`.
+
+For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenSSL and a local monospace TrueType font.
+
+```sh
+capture=$(mktemp -d /tmp/okf-ux.XXXXXX)
+font=/System/Library/Fonts/Menlo.ttc
+python3.12 -m venv "$capture/venv"
+"$capture/venv/bin/python" -m pip install -r scripts/ux-requirements.txt
+python3 scripts/bounded.py 230 "$capture/venv/bin/python" scripts/capture-ux.py \
+  --binary bin/okf --output "$capture/terminal" --font "$font"
+
+OKF_CAPTURE_BINARY="$PWD/bin/okf" OKF_CAPTURE_OUTPUT="$capture/forwarding" \
+OKF_CAPTURE_PYTHON="$capture/venv/bin/python" OKF_CAPTURE_FONT="$font" \
+  go test -race -count=1 -timeout 55s -run TestCaptureNativeForwarding -v ./internal/forwarding
+```
+
+On Linux set `font` to an installed path, such as `/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf`.
+
+## Persistent fleet configuration
+
+OK Fleet reads `~/.config/okf/config.yaml` on startup, or the file selected by `--config FILE`. A missing default file leaves shell-based discovery available. A missing explicit file or invalid configuration is reported before starting any sessions.
+
+```yaml
+version: 1
+active: lab
+clusters:
+  - name: lab
+    kubeconfig: /path/to/lab.yaml
+    autoConnect: true
+  - name: staging
+    kubeconfig: ./staging.yaml
+    context: staging-reader
+    autoConnect: true
+```
+
+A fleet entry selects exactly one context from its own file. Omit `context` to use that file's current context. Use an absolute path, a path relative to the fleet file, or a path beginning with `~/`. The fleet file holds names, references and startup choices. The kubeconfig retains its credentials and current context.
+
+An explicit `--kubeconfig` selection, or a nonempty `KUBECONFIG` list when using ambient sources, takes precedence for the foreground. Otherwise the fleet's `active` entry takes precedence. Without `active`, the first usable auto-connect entry supplies the foreground. If the fleet has entries and all are manual, choose a target with Enter. An empty fleet retains standard kubeconfig startup. A fleet's active choice is allowed to connect as the foreground even if its background auto-connect flag is off.
+
+Targets with `autoConnect: true` use independent clients and enter the bounded monitor. The app preserves the 11-target monitor budget and four shared operation slots. The foreground is queued first at startup. Directory-only discoveries remain available for deliberate selection. A terminal session can reload the configuration with `r` in the `:config` view.
+
+```sh
+okf config init
+okf config add --active --auto-connect lab "$HOME/.kube/lab.yaml"
+okf config add --context staging-reader --auto-connect staging "$HOME/.kube/staging.yaml"
+okf config list
+okf config validate
+okf config remove staging
+```
+
+Put `--config FILE` before `config` when editing a separate file. Validation resolves each reference and checks whether an isolated client can be prepared locally. It provides credential and TLS setup diagnostics without dialing the API. Remove edits the fleet file and clears its active choice if necessary. It leaves the referenced kubeconfig intact.
+
+## Context explorer
+
+OK Fleet opens Pods in the active context’s configured namespace using `KUBECONFIG` in listed order, or `~/.kube/config` when the variable is unset or empty. Repeatable `--kubeconfig FILE` and `--directory DIR` options replace ambient discovery. A kubeconfig environment export in the same shell applies when you launch the executable. The first configured file that declares a nonempty `current-context` supplies the name, and the first configured file that defines that name supplies the context. Cluster and user records come from that context’s own file.
+
+Directory scans read immediate entries and add selectable contexts. A startup with only directory inputs, a missing current context or a blocked active configuration waits for selection. OK Fleet leaves kubeconfig files and their `current-context` values intact.
+
+Set aliases with repeatable `--alias 'NAME=FILE#CONTEXT'` flags. A target label uses its first sorted alias, then a descriptive cluster name, context name, or kubeconfig filename. Generic names such as `default` fall through, so a file named `ok-infra.yaml` can display `ok-infra` even when its cluster and context are both named `default`. The last fallback is the configured API host. A row’s identity is its canonical source and its exact context name. The explorer marks duplicate names even when a filter displays only one of them.
+
+Press `c` to open the context explorer, `/` to filter and Enter to connect to the highlighted source and open target health. Press `i` to see discovery issues. Press `r` in the explorer to rescan and reconnect to the configured active context. The app checks each connection’s source revision around API reads.
+
+## Fleet dashboard
+
+Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously opened targets stay in the fleet monitor until stopped from the palette, rescanned or closed. The dashboard counts discovered targets, connected targets with a recent successful API probe, and monitored targets with an active session. Target health explains incomplete readiness evidence, observed degradation and connection failures.
+
+Fleet Health reads cluster-scoped Nodes and Deployments across all namespaces. The explorer namespace applies only to resource browsing. The dashboard displays the `GET /version` probe, observed readiness and coverage separately. Deployment availability comes from the current observed generation. A successful empty Deployment list is complete, and ready Nodes with complete observations can still yield Healthy. Empty Nodes provide complete inventory with unknown operational health. A known not-ready Node or unavailable Deployment can show Degraded even when coverage is partial.
+
+The cluster-wide Deployment list needs cluster-wide RBAC. Scoped explorer views retain their own RBAC outcomes. Target health shows the observation scope and distinguishes empty lists, denied reads, API unavailability, failed reads, page limits and stale evidence. Each health list uses a 250-object page limit and stops after four pages. Health refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
+
+Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked. Native Kubernetes RBAC applies to every request, alongside the local read-only request policy.
+
+## Resource explorer
+
+Press `x` for Pods or open the command palette with `:`. Type `ns` for the namespace selector or press `n` directly. Search the API-returned names and press Enter to select one or **All Namespaces**. If the namespace list is forbidden or incomplete, type a known namespace to try a scoped read. The server checks authorization for that read. The scope follows you through Pods, Services, Deployments and Ingresses and is remembered separately for each context during the session.
+
+| Command | View |
+| --- | --- |
+| `:ns` | Select a namespace |
+| `:po` | Pods |
+| `:svc` | Services |
+| `:deploy` | Deployments |
+| `:no` | Nodes |
+| `:ing` | Ingresses |
+| `:crd` | CRD definitions |
+
+Use `[` and `]` to cycle resource types. In Node details, press `p` to open Pods scheduled on that node in the selected namespace. Select All Namespaces to see the node's authorized workloads across namespaces. Esc returns from the node-scoped list to Nodes. Tables show compact ages and details show exact UTC creation timestamps. Enter opens structured details. In the Namespaces list or details, press `x` to open Pods in that namespace. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. A forbidden list displays the authorization result. Use `r` to refresh, `?` for contextual help and Esc to return.
+
+For an approved custom resource, provide `--allow-crd GROUP/VERSION/RESOURCE@namespaced` or `@cluster`. In a CRD detail, select a served version and press `v` to browse allowed instances. A custom-resource instance exposes only identity and creation time. If definitions are forbidden, configured groups can use their version discovery endpoints for a metadata-only catalog. Kubernetes RBAC must also grant each selected resource and scope.
+
+## Metrics, sorting and filters
+
+Pods and Nodes use the optional Kubernetes Metrics API. Pod CPU uses millicores. Node and fleet CPU use cores, and node and fleet memory use GiB. Service type, addresses and ports appear independently of ready EndpointSlice counts. A missing or denied endpoint list is displayed as unavailable. Pod ratios use the ratio of sums across currently running application containers and restartable init sidecars. One-shot init and ephemeral containers are separate in details. Pod-level budgets and overhead are shown separately from observed-container totals.
+
+Press `m` to toggle the Pod operations and absolute metrics presets, or to switch the Nodes table to workload budgets. The node workload table aggregates declared effective requests and limits for visible, nonterminal assigned Pods, with init containers, sidecars, overhead and Pod-level budgets accounted for by the Kubernetes resource helper. Counts and budgets require a Pod list. Partial reads are marked. Node and extended resources show advertised allocatable and capacity values; GPU utilization requires its own telemetry. Press `s` for the sort column and `d` inside the sort menu to switch direction. Press `/` to filter by name, namespace or status, `p` for quick filters and `w` to toggle columns. Use `--near-limit` to set the threshold, which defaults to 90%. Filters and numeric ordering use normalized, unrounded values, and missing values always sort last. Use `[` and `]` in Pod details to select a container.
+
+The dashboard weights node and fleet utilization by allocatable resources over matching observed nodes. Counts display reading coverage, and asterisks mark partial utilization. Metrics age out at 60 seconds. A tilde marks a displayed last-known value. Stale values are excluded from current numeric filters and fleet aggregation. Use the already scoped read-only session to refresh a resource view with `r`.
+
+Operations columns retain CPU/request, CPU/limit, memory/request and memory/limit. Narrow terminals prioritize the ratios and keep the resource name pinned during horizontal scrolling. The selected sort column shows its direction. Ratio thresholds use exact values and can be set with `--utilization-warn` and `--utilization-critical` (defaults 70% and 90%). The table uses `!` for warning, `!!` for critical, `~` for stale, `N/A` for unavailable and `partial` for incomplete. Those markers remain visible in monochrome. Fleet Overview and Node, Pod and Container details share a responsive bar. It shows the full percentage even when the fill reaches the end. Use `--ascii` for ASCII bars and an ASCII OpenKubes signet. The bar's label identifies the denominator and its thresholds express utilization only.
+
+The OpenKubes Cube appears at the right of the header in larger terminals. Use `--no-branding` to hide the signet.
+
+## Interactive operations
+
+| Action | Workflow |
+| --- | --- |
+| Pod logs | Select a Pod and press `l` or run `:logs`. Choose a container with `[` and `]`. Enter starts the stream. `v` selects previous logs, `f` toggles follow and `t` selects timestamps before starting. Use `p` to hold the viewport and `/` to filter it. `--log-tail` sets the requested tail, from 1 to 10,000 lines. The viewport retains at most 1,024 lines. |
+| Events | `:events` uses the selected namespace. `a` switches to cluster-wide coverage when authorized. From a selected resource, `e` scopes by UID. `w` filters warnings, `s` cycles sort order and `/` filters text. |
+| Describe | Press `d` on a resource. The view shows reported conditions, container restart and termination details, and events for the resource UID. For a Pod, `l` opens logs. |
+| Port forwarding | On a Pod or Service, open `:forward`. Select a port or resolved Service-to-Pod mapping. Tab edits the local port, where 0 allocates a free port, and the Pod remote port. Enter reviews the target. A second Enter starts it. |
+| Port forward manager | Open `:pf`. Use the arrows to select a session and `x` to stop it. Press `X` twice to stop all sessions. Exiting OK Fleet closes all listeners. |
+
+Forwards bind to IPv4 loopback and use the Kubernetes Pod WebSocket streaming endpoint. Each forward requires the API server's authorization and stays tied to the selected context, namespace and Pod identity. The resource transport continues to enforce its GET-only policy. [Transport design and session lifecycle](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) · [Kubernetes port-forward authorization](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
+
+The standalone command delegates to `fleetcli.Run`, which accepts a context and terminal streams and has no OpenKubes Runtime dependency. This is the shared entry point for a future `ok fleet` dispatcher. Signing, packaging and OK CLI integration are separate release work.
