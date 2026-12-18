@@ -6,25 +6,27 @@
 # Guarantees (fail-closed on every one):
 #   * detects OS/arch (macOS, Linux, Linux-on-WSL2; amd64/arm64),
 #   * downloads the matching qualified release archive and the signed manifest,
-#   * verifies the cosign signature over SHA256SUMS (supply-chain provenance),
+#   * verifies the cosign signature over SHA256SUMS against ONE exact, immutable
+#     GitHub Actions workflow identity (no regex, no env override, no bypass),
 #   * verifies the archive's SHA-256 against that manifest (integrity),
+#   * refuses to overwrite an existing, unmanaged `okf` on PATH (naming collision),
 #   * installs rootless into ~/.local/bin (no sudo, no system paths),
 #   * installs independently of the OpenKubes Runtime.
 #
 # Nothing is installed unless BOTH the signature and the checksum verify.
 #
-# Configuration (environment):
-#   OKF_VERSION        release tag to install (default: latest, resolved below)
-#   OKF_BASE_URL       release artifact base URL (default: GitHub releases)
-#   OKF_BINDIR         install dir (default: $XDG_BIN_HOME or ~/.local/bin)
-#   OKF_COSIGN_IDENTITY        expected cert identity regexp (owner-published)
-#   OKF_COSIGN_OIDC_ISSUER     expected OIDC issuer (default: GitHub Actions)
+# Configuration (environment): OKF_VERSION (release tag), OKF_BASE_URL (artifact
+# base URL), OKF_BINDIR (install dir). The signing identity is NOT configurable.
 set -eu
 
 OWNER_REPO="openkubes/ok-fleet"
 : "${OKF_BASE_URL:=https://github.com/${OWNER_REPO}/releases/download}"
-: "${OKF_COSIGN_OIDC_ISSUER:=https://token.actions.githubusercontent.com}"
-: "${OKF_COSIGN_IDENTITY:=https://github.com/${OWNER_REPO}/.github/workflows/release.yml@refs/tags/}"
+
+# ONE exact, immutable signing identity. Not overridable — a user-settable
+# identity would be a verification bypass. Must match scripts/release/sign.sh,
+# scripts/release/verify.sh and .github/workflows/release.yml exactly.
+COSIGN_IDENTITY="https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
+COSIGN_ISSUER="https://token.actions.githubusercontent.com"
 
 say()  { printf '%s\n' "$*" >&2; }
 die()  { printf 'install: %s\n' "$*" >&2; exit 1; }
@@ -72,6 +74,18 @@ main() {
     [ -n "$version" ] || die "set OKF_VERSION to the release tag to install \
 (automatic 'latest' resolution is enabled once the owner publishes a release)"
 
+    bindir=${OKF_BINDIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}
+    target="$bindir/okf"
+
+    # Naming-collision guard: never overwrite an existing `okf` that this
+    # installer does not manage (a different tool named okf may be on PATH).
+    existing=$(command -v okf 2>/dev/null || true)
+    if [ -n "$existing" ] && [ "$existing" != "$target" ]; then
+        die "an existing 'okf' is already on PATH at $existing. Refusing to \
+overwrite it. Set OKF_BINDIR to a dedicated directory, or remove/rename the \
+existing binary first. (OK Fleet's CLI name is under review — see docs.)"
+    fi
+
     archive="okf-${version}-${PLATFORM}.tar.gz"
     base="${OKF_BASE_URL}/${version}"
 
@@ -83,15 +97,15 @@ main() {
     fetch "$base/SHA256SUMS"                   "SHA256SUMS"
     fetch "$base/SHA256SUMS.sigstore.json"     "SHA256SUMS.sigstore.json"
 
-    # 1) MANDATORY signature verification over the manifest.
+    # 1) MANDATORY signature verification over the manifest — EXACT identity.
     have cosign || die "cosign is required to verify the release signature. \
 Install it (https://docs.sigstore.dev/cosign/installation/) and re-run. \
 Verification is mandatory and cannot be skipped."
     say "verifying cosign signature over SHA256SUMS"
     cosign verify-blob \
         --bundle "SHA256SUMS.sigstore.json" \
-        --certificate-identity-regexp "$OKF_COSIGN_IDENTITY" \
-        --certificate-oidc-issuer "$OKF_COSIGN_OIDC_ISSUER" \
+        --certificate-identity "$COSIGN_IDENTITY" \
+        --certificate-oidc-issuer "$COSIGN_ISSUER" \
         "SHA256SUMS" >/dev/null 2>&1 \
         || die "SIGNATURE VERIFICATION FAILED — aborting. Do not install."
 
@@ -102,24 +116,23 @@ Verification is mandatory and cannot be skipped."
         || die "CHECKSUM VERIFICATION FAILED — aborting. Do not install."
 
     # 3) Rootless install.
-    bindir=${OKF_BINDIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}
     datadir=${XDG_DATA_HOME:-$HOME/.local/share}/okf
     mkdir -p "$bindir" "$datadir"
     tar -xzf "$archive"
     src=$(find . -type f -name okf | head -1)
     [ -n "$src" ] || die "archive did not contain the okf binary"
-    install -m 0755 "$src" "$bindir/okf" 2>/dev/null || {
-        cp "$src" "$bindir/okf" && chmod 0755 "$bindir/okf"; }
+    install -m 0755 "$src" "$target" 2>/dev/null || {
+        cp "$src" "$target" && chmod 0755 "$target"; }
     for d in LICENSE NOTICE THIRD-PARTY-NOTICES.md README.txt; do
         f=$(find . -type f -name "$d" | head -1) && [ -n "$f" ] && cp "$f" "$datadir/" || true
     done
 
-    say "installed okf ${version} to $bindir/okf (rootless, verified)"
+    say "installed okf ${version} to $target (rootless, verified)"
     case ":$PATH:" in
         *":$bindir:"*) : ;;
         *) say "note: $bindir is not on PATH. Add it:  export PATH=\"$bindir:\$PATH\"" ;;
     esac
-    "$bindir/okf" --help >/dev/null 2>&1 && say "self-check: okf --help OK" || true
+    "$target" --help >/dev/null 2>&1 && say "self-check: okf --help OK" || true
 }
 
 main "$@"

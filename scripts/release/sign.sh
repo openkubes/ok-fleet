@@ -17,11 +17,11 @@ cd "$REL"
 
 COSIGN_YES=true cosign sign-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS
 
-# Verify immediately. Identity defaults to the release workflow; override via
-# OKF_COSIGN_IDENTITY / OKF_COSIGN_OIDC_ISSUER for a local operator identity.
+# Verify immediately against the ONE exact, immutable identity (no regex, no
+# override). A signature from any other identity is rejected.
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-    --certificate-identity-regexp "${OKF_COSIGN_IDENTITY:-https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@.*}" \
-    --certificate-oidc-issuer "${OKF_COSIGN_OIDC_ISSUER:-https://token.actions.githubusercontent.com}" \
+    --certificate-identity "$REL_COSIGN_IDENTITY" \
+    --certificate-oidc-issuer "$REL_COSIGN_ISSUER" \
     SHA256SUMS
 
 log "signed + verified SHA256SUMS -> SHA256SUMS.sigstore.json"

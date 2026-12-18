@@ -13,8 +13,8 @@ need cosign
 [ -f SHA256SUMS ] && [ -f SHA256SUMS.sigstore.json ] || die "need SHA256SUMS and its .sigstore.json"
 
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-    --certificate-identity-regexp "${OKF_COSIGN_IDENTITY:-https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@.*}" \
-    --certificate-oidc-issuer "${OKF_COSIGN_OIDC_ISSUER:-https://token.actions.githubusercontent.com}" \
+    --certificate-identity "$REL_COSIGN_IDENTITY" \
+    --certificate-oidc-issuer "$REL_COSIGN_ISSUER" \
     SHA256SUMS
 log "cosign signature OK"
 

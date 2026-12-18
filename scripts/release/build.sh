@@ -8,11 +8,15 @@
 #   GOPROXY=off and a pre-seeded module cache are expected on an isolated builder
 #   (run `go mod download` from the clean checkout first).
 set -eu
-. "$(dirname -- "$0")/lib.sh"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$SCRIPT_DIR/lib.sh"
 rel_init
 
 OUT=${1:?usage: build.sh <output-dir>}
 mkdir -p "$OUT/bin"
+
+BASELINE="$SCRIPT_DIR/baseline-digests.txt"
+[ -f "$BASELINE" ] || die "missing baseline-digests.txt (frozen Run 5 digests)"
 
 rel_assert_source
 rel_assert_toolchain
@@ -32,7 +36,9 @@ for platform in $REL_PLATFORMS; do
     GOOS="$goos" GOARCH="$goarch" \
         go build -p=3 -mod=readonly -trimpath -buildvcs=true \
         -o "$OUT/bin/$platform/okf" ./cmd/fleet
-    printf '%s  bin/%s/okf\n' "$(rel_sha256 "$OUT/bin/$platform/okf")" "$platform"
+    got=$(rel_sha256 "$OUT/bin/$platform/okf")
+    rel_assert_baseline "$BASELINE" "$platform" "$got"
+    printf '%s  bin/%s/okf  (== frozen baseline)\n' "$got" "$platform"
 done
 
-log "build complete: $OUT/bin"
+log "build complete and byte-identical to the frozen Run 5 baseline: $OUT/bin"
