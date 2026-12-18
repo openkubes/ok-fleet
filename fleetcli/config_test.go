@@ -67,7 +67,7 @@ func TestConfigCommandsAndOfflineValidation(t *testing.T) {
 	if got, err := os.ReadFile(kubeconfig); err != nil || string(got) != body || connections.Load() != 0 {
 		t.Fatalf("mutated kubeconfig or read from transport: %v, %d", err, connections.Load())
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".config/okf/config.yaml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, ".config/ok2/config.yaml")); !os.IsNotExist(err) {
 		t.Fatal("explicit override touched the default config path")
 	}
 }

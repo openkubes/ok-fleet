@@ -17,11 +17,11 @@ import (
 )
 
 const configUsage = `Usage
-  okf [--config FILE] config init
-  okf [--config FILE] config add [--context NAME] [--auto-connect] [--active] NAME KUBECONFIG
-  okf [--config FILE] config list
-  okf [--config FILE] config remove NAME
-  okf [--config FILE] config validate
+  ok2 [--config FILE] config init
+  ok2 [--config FILE] config add [--context NAME] [--auto-connect] [--active] NAME KUBECONFIG
+  ok2 [--config FILE] config list
+  ok2 [--config FILE] config remove NAME
+  ok2 [--config FILE] config validate
 `
 
 func runConfig(ctx context.Context, store config.Store, args []string, out io.Writer) error {
@@ -33,7 +33,7 @@ func runConfig(ctx context.Context, store config.Store, args []string, out io.Wr
 	switch args[0] {
 	case "init":
 		if len(args) != 1 {
-			return errors.New("Usage: okf config init")
+			return errors.New("Usage: ok2 config init")
 		}
 		err = store.Init(config.Config{Version: config.Version})
 		if err == nil {
@@ -43,7 +43,7 @@ func runConfig(ctx context.Context, store config.Store, args []string, out io.Wr
 		err = addCluster(store, args[1:], out)
 	case "list", "validate":
 		if len(args) != 1 {
-			return fmt.Errorf("Usage: okf config %s", args[0])
+			return fmt.Errorf("Usage: ok2 config %s", args[0])
 		}
 		if args[0] == "list" {
 			err = listClusters(store, out)
@@ -52,11 +52,11 @@ func runConfig(ctx context.Context, store config.Store, args []string, out io.Wr
 		}
 	case "remove":
 		if len(args) != 2 {
-			return errors.New("Usage: okf config remove NAME")
+			return errors.New("Usage: ok2 config remove NAME")
 		}
 		err = removeCluster(store, args[1], out)
 	default:
-		return errors.New("Unknown config command. Use okf config --help")
+		return errors.New("Unknown config command. Use ok2 config --help")
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("Fleet configuration is missing at %s. Run config init first", store.Path)
@@ -76,7 +76,7 @@ func addCluster(store config.Store, args []string, out io.Writer) error {
 		return nil
 	}
 	if err != nil || flags.NArg() != 2 {
-		return errors.New("Usage: okf config add [--context NAME] [--auto-connect] [--active] NAME KUBECONFIG")
+		return errors.New("Usage: ok2 config add [--context NAME] [--auto-connect] [--active] NAME KUBECONFIG")
 	}
 	path := flags.Arg(1)
 	if strings.TrimSpace(path) == "" {

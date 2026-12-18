@@ -38,7 +38,7 @@ func TestStrictFleetYAML(t *testing.T) {
 func TestStoreProtectsExistingFilesAndSerializesEdits(t *testing.T) {
 	home := t.TempDir()
 	store, err := NewStore("", home)
-	if err != nil || store.Path != filepath.Join(home, ".config/okf/config.yaml") {
+	if err != nil || store.Path != filepath.Join(home, ".config/ok2/config.yaml") {
 		t.Fatalf("default path = %q, %v", store.Path, err)
 	}
 	if _, err := store.Load(); !errors.Is(err, os.ErrNotExist) {

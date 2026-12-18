@@ -11,9 +11,9 @@ Run 5 implementation and loopback qualification are complete. Personal testing c
 After [building](#build-and-verify), run the binary from the shell that holds your Kubernetes context.
 
 ```sh
-./bin/okf
+./bin/ok2
 # Or choose an existing fleet configuration.
-./bin/okf --config ./fleet.yaml
+./bin/ok2 --config ./fleet.yaml
 ```
 
 The header shows the selected target, resource and namespace. The left pane lists cluster health, and the right pane shows the selected resource view. The highlighted indicator shows which pane has focus. The footer lists the keys available in the current view.
@@ -38,7 +38,7 @@ Use Go 1.27.5 and Python 3 on macOS or Linux.
 ```sh
 sh scripts/verify.sh
 mkdir -p bin
-go build -trimpath -o bin/okf ./cmd/fleet
+go build -trimpath -o bin/ok2 ./cmd/fleet
 ```
 
 The test suite generates its own kubeconfigs and loopback TLS servers. The executable name is chosen at build time with `-o`. The presentation name defaults to `OK Fleet` and can be set with the Go linker variable `main.productName`.
@@ -46,15 +46,15 @@ The test suite generates its own kubeconfigs and loopback TLS servers. The execu
 For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenSSL and a local monospace TrueType font.
 
 ```sh
-capture=$(mktemp -d /tmp/okf-ux.XXXXXX)
+capture=$(mktemp -d /tmp/ok2-ux.XXXXXX)
 font=/System/Library/Fonts/Menlo.ttc
 python3.12 -m venv "$capture/venv"
 "$capture/venv/bin/python" -m pip install -r scripts/ux-requirements.txt
 python3 scripts/bounded.py 230 "$capture/venv/bin/python" scripts/capture-ux.py \
-  --binary bin/okf --output "$capture/terminal" --font "$font"
+  --binary bin/ok2 --output "$capture/terminal" --font "$font"
 
-OKF_CAPTURE_BINARY="$PWD/bin/okf" OKF_CAPTURE_OUTPUT="$capture/forwarding" \
-OKF_CAPTURE_PYTHON="$capture/venv/bin/python" OKF_CAPTURE_FONT="$font" \
+OK2_CAPTURE_BINARY="$PWD/bin/ok2" OK2_CAPTURE_OUTPUT="$capture/forwarding" \
+OK2_CAPTURE_PYTHON="$capture/venv/bin/python" OK2_CAPTURE_FONT="$font" \
   go test -race -count=1 -timeout 55s -run TestCaptureNativeForwarding -v ./internal/forwarding
 ```
 
@@ -62,7 +62,7 @@ On Linux set `font` to an installed path, such as `/usr/share/fonts/truetype/dej
 
 ## Persistent fleet configuration
 
-OK Fleet reads `~/.config/okf/config.yaml` on startup, or the file selected by `--config FILE`. A missing default file leaves shell-based discovery available. A missing explicit file or invalid configuration is reported before starting any sessions.
+OK Fleet reads `~/.config/ok2/config.yaml` on startup, or the file selected by `--config FILE`. A missing default file leaves shell-based discovery available. A missing explicit file or invalid configuration is reported before starting any sessions.
 
 ```yaml
 version: 1
@@ -84,12 +84,12 @@ An explicit `--kubeconfig` selection, or a nonempty `KUBECONFIG` list when using
 Targets with `autoConnect: true` use independent clients and enter the bounded monitor. The app preserves the 11-target monitor budget and four shared operation slots. The foreground is queued first at startup. Directory-only discoveries remain available for deliberate selection. A terminal session can reload the configuration with `r` in the `:config` view.
 
 ```sh
-okf config init
-okf config add --active --auto-connect lab "$HOME/.kube/lab.yaml"
-okf config add --context staging-reader --auto-connect staging "$HOME/.kube/staging.yaml"
-okf config list
-okf config validate
-okf config remove staging
+ok2 config init
+ok2 config add --active --auto-connect lab "$HOME/.kube/lab.yaml"
+ok2 config add --context staging-reader --auto-connect staging "$HOME/.kube/staging.yaml"
+ok2 config list
+ok2 config validate
+ok2 config remove staging
 ```
 
 Put `--config FILE` before `config` when editing a separate file. Validation resolves each reference and checks whether an isolated client can be prepared locally. It provides credential and TLS setup diagnostics without dialing the API. Remove edits the fleet file and clears its active choice if necessary. It leaves the referenced kubeconfig intact.
