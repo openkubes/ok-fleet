@@ -1,7 +1,11 @@
 # Gated Run 6 release workflow. PREPARED, NOT ARMED.
 #
-#   * manual dispatch only; runs in a protected `release` environment (owner gate);
-#   * least privilege: build job is contents:read; a separate sign job holds the
+#   * manual dispatch only; `release` environment restricted to `main`.
+#   * NO reviewer approval gate is assumed (unavailable on this plan). Authorization
+#     is EXPLICIT and in-workflow: the sign job runs ONLY when dispatched with
+#     authorize_signing=true. A default dispatch builds, scans, packages and
+#     checksums — and writes NOTHING to Sigstore/Rekor and publishes nothing.
+#   * least privilege: build job is contents:read; the sign job holds the
 #     id-token/attestations scopes; NO job has contents:write, NO publish step;
 #   * every action pinned by commit SHA; toolchain pinned via go.mod (go1.27.5);
 #   * KEYLESS signing only — GitHub OIDC → Sigstore/cosign over SHA256SUMS, plus
@@ -25,6 +29,10 @@ on:
         required: true
       apple_signed:
         description: "true ONLY after macOS Developer ID signing + notarization of the darwin binaries (re-run to finalize)"
+        required: false
+        default: "false"
+      authorize_signing:
+        description: "EXPLICIT owner authorization. true = produce the Sigstore attestation + keyless cosign signature (writes to the PUBLIC Rekor log). false (default) = build/scan/package/checksum only, no Sigstore writes, no publication."
         required: false
         default: "false"
 
@@ -78,6 +86,8 @@ jobs:
 
   sign:
     needs: build
+    # EXPLICIT owner authorization gate (there is no reviewer gate on this plan).
+    if: ${{ github.event.inputs.authorize_signing == 'true' }}
     runs-on: ubuntu-24.04
     environment: release
     permissions:

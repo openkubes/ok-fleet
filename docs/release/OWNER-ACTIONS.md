@@ -6,13 +6,15 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 
 ## A. One-time setup
 
-1. **GitHub `release` environment** (protection gate) — *2 minutes, do this first*
-   - GitHub → repo **Settings → Environments → New environment** → name it
-     exactly **`release`**.
-   - Under **Deployment protection rules**, add **Required reviewers** → add
-     yourself. Save.
-   - (CLI equivalent, if you prefer: `gh api -X PUT repos/openkubes/ok-fleet/environments/release -f 'reviewers[][type]=User' -f 'reviewers[][id]=<your-user-id>'`.)
-   - Effect: the release workflow pauses for your click before any job runs.
+1. **GitHub `release` environment** — *created.* Required reviewers aren't
+   available on this plan, so there is **no approval pause** — and the workflow
+   does not rely on one.
+   - Restrict it to `main`: Settings → Environments → `release` → **Deployment
+     branches** → *Selected branches* → add `main`.
+   - Authorization is explicit **inside the workflow**: production signing runs
+     only when you dispatch with `authorize_signing=true` (step B). A default
+     dispatch (`authorize_signing=false`) builds, scans and packages but writes
+     nothing to Sigstore/Rekor and publishes nothing.
 
 2. **Make the workflow runnable** — `workflow_dispatch` needs the workflow on the
    default branch. Merge the `run-6/release-engineering` PR (opened for you) into
@@ -37,15 +39,16 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 ## B. Run a release
 
 **Phase 1 — now (Apple pending): Linux/WSL2 + ad-hoc macOS.**
-1. Dispatch the `okf release (gated)` workflow with `version`, `source_sha`
-   = `0da273f…`, `apple_signed=false`. (I can trigger this for you once A1–A2 are
-   done; it will pause at the `release` gate.)
-2. **Approve** the paused `release` job in the Actions UI.
-3. CI builds all targets, runs the **live vuln scan**, builds **nfpm DEB/RPM**,
-   archives, SBOMs, regenerates `SHA256SUMS`, attests provenance, and **keyless
-   cosign-signs** the manifest. Nothing is published.
-4. Download and verify: `scripts/release/verify.sh <release-dir>` (cosign + sums).
-   Linux and WSL2 are installable now (installer / Homebrew / DEB / RPM).
+1. **Build/qualify (safe default):** dispatch `okf release (gated)` with `version`,
+   `source_sha=0da273f…`, `apple_signed=false`, `authorize_signing=false`. CI
+   builds all targets, runs the **live vuln scan**, builds **nfpm DEB/RPM**,
+   archives, SBOMs and `SHA256SUMS`. It writes nothing to Sigstore and publishes
+   nothing. (I can trigger this for you once PR #2 is merged to `main`.)
+2. **Authorize signing (explicit):** re-dispatch with `authorize_signing=true`.
+   CI then attests provenance and **keyless cosign-signs** the manifest — the
+   public Rekor entry is the step you are authorizing. Still no publication.
+3. Verify: `scripts/release/verify.sh <release-dir>` (cosign + sums). Linux and
+   WSL2 are installable now (installer / Homebrew / DEB / RPM).
 
 **Phase 2 — when Apple is active: finalize macOS.**
 5. On your Mac: `OKF_SIGN_IDENTITY="Developer ID Application: Kubernauts GmbH (TEAMID)"
@@ -66,6 +69,6 @@ installer's mandatory signature+checksum verification.
 
 ## What I will NOT do without you
 
-Create the `release` environment, merge to `main`, create a signing identity/key,
-store Apple credentials, expose anything to a public log, push a public tag, or
-publish. Those are the items above.
+Merge to `main`, dispatch with `authorize_signing=true`, create a signing
+identity/key, store Apple credentials, expose anything to a public log, push a
+public tag, or publish. Those are your explicit actions above.
