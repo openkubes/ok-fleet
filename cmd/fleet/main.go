@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -71,7 +72,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
-		fmt.Fprintln(output, "  --kubeconfig FILE          Add an approved kubeconfig file")
+		fmt.Fprintln(output, "  --kubeconfig FILE          Add a configured kubeconfig file (repeatable, in precedence order)")
 		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")
 		fmt.Fprintln(output, "  --alias NAME=FILE#CONTEXT   Label an exact file and context")
 		fmt.Fprintln(output, "  --allow-crd GROUP/VERSION/RESOURCE@SCOPE   Allow a served custom resource")
@@ -82,11 +83,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		return errors.New("Invalid options. Use --help for the supported flags.")
 	}
 	if len(paths.Files)+len(paths.Directories) == 0 {
-		if candidates, set := os.LookupEnv("KUBECONFIG"); set {
-			paths.Files = filepath.SplitList(candidates)
-		} else if home, err := os.UserHomeDir(); err == nil {
-			paths.Files = []string{filepath.Join(home, ".kube", "config")}
-		}
+		paths.Files = defaultSources()
 	}
 	model := tui.New(ctx, app.New(paths), productName)
 	model.SetNearLimit(*nearLimit)
@@ -94,6 +91,16 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
 	if _, err := program.Run(); err != nil && ctx.Err() == nil {
 		return errors.New("Could not run the terminal interface.")
+	}
+	return nil
+}
+
+func defaultSources() []string {
+	if paths := os.Getenv("KUBECONFIG"); paths != "" {
+		return slices.DeleteFunc(filepath.SplitList(paths), func(path string) bool { return path == "" })
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return []string{filepath.Join(home, ".kube", "config")}
 	}
 	return nil
 }

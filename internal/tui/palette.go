@@ -18,13 +18,8 @@ func (m *Model) commands() []command {
 		{"Context explorer", func() tea.Cmd { return m.dashboardKey("c") }},
 		{"Toggle fullscreen", func() tea.Cmd { return m.dashboardKey("f") }},
 	}
-	if m.activeID().Source != "" {
-		cmds = append(cmds, command{"Review selected context", func() tea.Cmd {
-			m.openReview(m.fleetRows[m.active], dashboard)
-			return nil
-		}})
-	}
-	if m.activeID().Source != "" {
+	if !m.loading && m.activeID().Source != "" {
+		cmds = append(cmds, command{"Open selected target", func() tea.Cmd { return m.dashboardKey("enter") }})
 		for _, kind := range resource.Builtins() {
 			cmds = append(cmds, command{"Browse " + string(kind), func() tea.Cmd {
 				return m.openResource(resource.Collection{Kind: kind})
@@ -33,7 +28,6 @@ func (m *Model) commands() []command {
 	}
 	if _, ok := m.monitor.Status(m.activeID()); ok {
 		cmds = append(cmds,
-			command{"Selected target health", func() tea.Cmd { m.leaveResources(); return m.dashboardKey("enter") }},
 			command{"Retry selected target", func() tea.Cmd { return m.dashboardKey("r") }},
 			command{"Stop monitoring selected target", func() tea.Cmd {
 				m.monitor.Remove(m.activeID())

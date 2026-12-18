@@ -8,8 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/openkubes/ok-fleet/internal/fleet"
-	"github.com/openkubes/ok-fleet/internal/kube"
 )
 
 func safe(s string) string {
@@ -68,8 +66,6 @@ func (m *Model) title() string {
 		}
 	case palette:
 		title = "Command palette"
-	case review:
-		title = "Context review"
 	case issues:
 		title = "Discovery issues"
 	case help:
@@ -123,21 +119,25 @@ func (m *Model) explorerLines() []string {
 		noun = "context"
 	}
 	count := fmt.Sprintf("%d %s  •  %d discovery issues", len(m.rows), noun, len(m.catalog.Issues()))
-	lines = append(lines, count, "")
+	lines = append(lines, count)
+	if m.startupNote != "" {
+		lines = append(lines, m.startupNote)
+	}
+	lines = append(lines, "")
 	if len(m.rows) == 0 {
 		return append(lines, "No contexts match. Press / to change your filter or i to inspect source issues.")
 	}
-	available := max(1, m.height-9)
+	available := max(1, m.height-len(lines)-7)
 	start := min(max(0, m.selected-available+1), max(0, len(m.rows)-available))
 	wide := m.width >= 76
 	contextWidth := 19
-	aliasWidth := 15
-	sourceWidth := m.width - 4 - aliasWidth - contextWidth - 28
+	aliasWidth := 14
+	sourceWidth := m.width - 4 - aliasWidth - contextWidth - 26
 	if wide {
 		lines = append(lines, m.muted("   "+cell("ALIAS", aliasWidth)+cell("CONTEXT", contextWidth)+
-			cell("SOURCE", sourceWidth)+" "+cell("TRUST", 14)+"CONNECTION"))
+			cell("SOURCE", sourceWidth)+" "+cell("CURRENT", 9)+"CONNECTION"))
 	} else {
-		lines = append(lines, m.muted("   CONTEXT / SOURCE / TRUST"))
+		lines = append(lines, m.muted("   CONTEXT / SOURCE / CONNECTION"))
 	}
 	for i := start; i < min(start+available, len(m.rows)); i++ {
 		e := m.rows[i]
@@ -145,11 +145,14 @@ func (m *Model) explorerLines() []string {
 		if e.Duplicate {
 			name = "* " + name
 		}
-		status := "Disconnected"
+		status := m.unmonitoredStatus(e)
 		if sample, ok := m.monitor.Status(e.ID); ok {
 			status = connection(sample)
 		}
-		trust := m.trust(e)
+		current := ""
+		if e.ID == m.current {
+			current = "Yes"
+		}
 		var row string
 		if wide {
 			alias := strings.Join(e.Aliases, ", ")
@@ -158,12 +161,15 @@ func (m *Model) explorerLines() []string {
 			}
 			link := tail(safe(e.ID.Source), sourceWidth)
 			row = cell(alias, aliasWidth) + cell(name, contextWidth) + cell(link, sourceWidth) + " " +
-				cell(trust, 14) + status
+				cell(current, 9) + status
 		} else {
+			if current != "" {
+				name = "+ " + name
+			}
 			nameWidth := max(8, m.width/3)
-			sourceWidth := max(1, m.width-nameWidth-17)
+			sourceWidth := max(1, m.width-nameWidth-19)
 			source := tail(safe(e.ID.Source), sourceWidth)
-			row = cell(name, nameWidth) + cell(source, sourceWidth) + " " + trust
+			row = cell(name, nameWidth) + cell(source, sourceWidth) + " " + status
 		}
 		if i == m.selected {
 			lines = append(lines, m.accent(" › "+row))
@@ -172,30 +178,17 @@ func (m *Model) explorerLines() []string {
 		}
 	}
 	if m.rows[m.selected].Duplicate {
-		lines = append(lines, "", "* Same context name in multiple files. Inspect the source before trusting.")
+		lines = append(lines, "* Same context name in multiple files. Each source is a separate target.")
+	}
+	if !wide && m.current.Source != "" {
+		lines = append(lines, "+ Current context")
 	}
 	return lines
-}
-
-func (m *Model) trust(e fleet.Entry) string {
-	switch {
-	case e.Blocked != "":
-		return "Blocked"
-	case m.notes[e.ID] != "":
-		return "Recheck"
-	default:
-		if _, ok := m.monitor.Status(e.ID); ok {
-			return "Trusted"
-		}
-		return "Review"
-	}
 }
 
 func (m *Model) panelLines() []string {
 	var body []string
 	switch m.screen {
-	case review:
-		body = m.reviewLines(m.reviewed)
 	case issues:
 		if len(m.catalog.Issues()) == 0 {
 			body = []string{"No discovery issues."}
@@ -212,72 +205,14 @@ func (m *Model) panelLines() []string {
 			"/  Search contexts by alias, name, cluster, or source",
 			"Tab  Move focus between the fleet sidebar and content",
 			"c  Context explorer    o  Fleet overview    :  Command palette",
-			"f  Toggle fullscreen    r  Retry selected trusted target",
+			"f  Toggle fullscreen    r  Retry the selected target",
 			"↑ ↓  Select a context or scroll details",
-			"Enter  Review the selected context",
-			"t  Trust the reviewed context for this session and probe",
-			"r  Rescan sources in the explorer, or retry a trusted context in review",
+			"Enter  Connect to the selected context and show health",
+			"r  Rescan kubeconfig sources in the context explorer",
 			"i  List discovery issues", "Esc  Back", "q  Quit",
 		}
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(body, "\n"), max(1, m.width), true), "\n")
-}
-
-func (m *Model) reviewLines(e fleet.Entry) []string {
-	var refs []string
-	for _, ref := range []struct {
-		set  bool
-		name string
-	}{{e.FileCA, "CA"}, {e.FileCert, "client certificate"}, {e.FileKey, "client key"}, {e.FileToken, "token"}} {
-		if ref.set {
-			refs = append(refs, ref.name)
-		}
-	}
-	files := "None"
-	if len(refs) != 0 {
-		files = strings.Join(refs, ", ") + " (within the source directory)"
-	}
-	ca := "System trust"
-	if e.CertificateAuthority {
-		ca = "Kubeconfig CA"
-	}
-	body := []string{
-		"Context      " + safe(e.ID.Context),
-		"Source       " + safe(e.ID.Source),
-		"Cluster      " + safe(e.Cluster),
-		"Namespace    " + safe(e.Namespace),
-		"Account      " + safe(e.Account),
-		"Server       " + safe(e.Server),
-		"TLS name     " + safe(e.TLSServerName),
-		"TLS roots    " + ca,
-		"Auth         " + e.Auth,
-		"File refs    " + files,
-		"",
-	}
-	if e.Duplicate {
-		body = append(body, "* This context name also exists in another source.")
-	}
-	status, trusted := m.monitor.Status(e.ID)
-	switch {
-	case e.Blocked != "":
-		body = append(body, "Blocked  •  "+e.Blocked)
-	case m.busy:
-		body = append(body, "Preparing the reviewed target…")
-	case m.failure != "":
-		body = append(body, safe(m.failure))
-	case m.notes[e.ID] != "":
-		body = append(body, safe(m.notes[e.ID]))
-	case !trusted:
-		body = append(body, "Disconnected  •  review only", "Trust approves this target and its listed file references for this session.")
-	default:
-		result := status.Latest.Summary.Connection
-		line := "Trusted this session  •  " + connection(status)
-		if result.State == kube.Responded {
-			line += "  •  " + safe(result.Version)
-		}
-		body = append(body, line, "The version probe reports API reachability.")
-	}
-	return body
 }
 
 func (m *Model) footer() string {
@@ -287,22 +222,11 @@ func (m *Model) footer() string {
 			return m.resourceFooter()
 		}
 		if m.width < 76 {
-			return "Tab Focus  Enter Open  x Resources  c Contexts  : Menu  f Full  r Retry"
+			return "Tab Focus  Enter Target  x Resources  c Contexts  : Menu  f Full  r Retry"
 		}
-		return "Tab Focus   Enter Open   x Resources   c Contexts   : Commands   f Fullscreen   r Retry"
+		return "Tab Focus   Enter Target   x Resources   c Contexts   : Commands   f Fullscreen   r Retry"
 	case palette:
 		return "↑ ↓ Select   Enter Run   Esc Back"
-	case review:
-		e := m.reviewed
-		_, trusted := m.monitor.Status(e.ID)
-		switch {
-		case e.Blocked != "", m.busy, m.notes[e.ID] != "":
-			return "↑ ↓ Scroll   Esc Back   q Quit"
-		case trusted:
-			return "r Retry   ↑ ↓ Scroll   Esc Back   q Quit"
-		default:
-			return "t Trust & probe   ↑ ↓ Scroll   Esc Back   q Quit"
-		}
 	case issues, help:
 		return "↑ ↓ Scroll   Esc Back   q Quit"
 	default:
@@ -310,8 +234,8 @@ func (m *Model) footer() string {
 			return "Type to filter   Enter Done   Esc Clear"
 		}
 		if m.width < 76 {
-			return "/ Filter  Enter Review  i Issues  r Rescan  Esc Fleet"
+			return "/ Filter  Enter Connect  i Issues  r Rescan  Esc Fleet"
 		}
-		return "/ Filter   ↑ ↓ Select   Enter Review   i Issues   r Rescan   Esc Fleet"
+		return "/ Filter   ↑ ↓ Select   Enter Connect   i Issues   r Rescan   Esc Fleet"
 	}
 }

@@ -120,9 +120,9 @@ func discover(t *testing.T, files ...string) *app.Catalog {
 	return catalog
 }
 
-func approve(t *testing.T, catalog *app.Catalog, entry fleet.Entry) *app.Session {
+func openSession(t *testing.T, catalog *app.Catalog, entry fleet.Entry) *app.Session {
 	t.Helper()
-	s, err := catalog.Approve(t.Context(), entry)
+	s, err := catalog.OpenSession(t.Context(), entry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func approve(t *testing.T, catalog *app.Catalog, entry fleet.Entry) *app.Session
 	return s
 }
 
-func TestTrustAndIsolatedStaticCredentials(t *testing.T) {
+func TestDiscoveryAndIsolatedStaticCredentials(t *testing.T) {
 	dir := t.TempDir()
 	tokenRequests, certRequests := make(chan observation, 8), make(chan observation, 8)
 	tokenServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +163,7 @@ func TestTrustAndIsolatedStaticCredentials(t *testing.T) {
 	}
 	sessions := make([]*app.Session, 0, len(entries))
 	for _, e := range entries {
-		sessions = append(sessions, approve(t, catalog, e))
+		sessions = append(sessions, openSession(t, catalog, e))
 	}
 	if len(tokenRequests)+len(certRequests) != 0 {
 		t.Fatal("static credential setup contacted an endpoint")
@@ -242,7 +242,7 @@ func clientCertificate(t *testing.T, dir string) *x509.CertPool {
 	return pool
 }
 
-func TestChangeInvalidatesReviewedAndTrustedTargets(t *testing.T) {
+func TestChangeInvalidatesCatalogAndOpenSession(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -254,10 +254,10 @@ func TestChangeInvalidatesReviewedAndTrustedTargets(t *testing.T) {
 	baseline := inventory(t, dir)
 	catalog := discover(t, path)
 	e := catalog.Search("")[0]
-	session := approve(t, catalog, e)
+	session := openSession(t, catalog, e)
 	withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: changed")
-	if _, err := catalog.Approve(t.Context(), e); !errors.Is(err, fleet.ErrChanged) {
-		t.Fatalf("approval accepted an outdated review: %v", err)
+	if _, err := catalog.OpenSession(t.Context(), e); !errors.Is(err, fleet.ErrChanged) {
+		t.Fatalf("open accepted an outdated source revision: %v", err)
 	}
 	if _, err := session.Probe(t.Context()); !errors.Is(err, fleet.ErrChanged) {
 		t.Fatalf("outdated session result = %v", err)
@@ -289,7 +289,7 @@ func TestChangedRevisionDiscardsInFlightResult(t *testing.T) {
 	path := withSource(t, dir, "fixture.yaml", server.URL, serverCA(server), "    token: original")
 	baseline := inventory(t, dir)
 	catalog := discover(t, path)
-	session := approve(t, catalog, catalog.Search("")[0])
+	session := openSession(t, catalog, catalog.Search("")[0])
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	finished := make(chan error, 1)
@@ -360,7 +360,7 @@ func TestVersionResponseClassificationAndNoRedirect(t *testing.T) {
 			}
 			path := withSource(t, dir, name+".yaml", server.URL+"/"+name, ca, "    token: fixture")
 			c := discover(t, path)
-			res, err := approve(t, c, c.Search("")[0]).Probe(t.Context())
+			res, err := openSession(t, c, c.Search("")[0]).Probe(t.Context())
 			if err != nil || res.State != expected {
 				t.Fatalf("state %+v, %v; want %s", res, err, expected)
 			}
@@ -408,7 +408,7 @@ func TestFleetBudgetWithStalledTarget(t *testing.T) {
 	entries := catalog.Search("")
 	sessions := make([]*app.Session, 0, len(entries))
 	for _, e := range entries {
-		sessions = append(sessions, approve(t, catalog, e))
+		sessions = append(sessions, openSession(t, catalog, e))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 11*time.Second)
 	defer cancel()
@@ -483,7 +483,7 @@ func TestOfflineEndpointAndCancelledSession(t *testing.T) {
 	listener.Close()
 	p := withSource(t, t.TempDir(), "offline.yaml", endpoint, nil, "    token: fixture")
 	c := discover(t, p)
-	s := approve(t, c, c.Search("")[0])
+	s := openSession(t, c, c.Search("")[0])
 	if result, err := s.Probe(t.Context()); err != nil || result.State != kube.Offline {
 		t.Fatalf("closed listener result %+v, %v", result, err)
 	}
@@ -493,7 +493,7 @@ func TestOfflineEndpointAndCancelledSession(t *testing.T) {
 	}
 }
 
-func TestHealthReadsBoundedPagesAndReviewedNamespace(t *testing.T) {
+func TestHealthReadsBoundedPagesAndSelectedNamespace(t *testing.T) {
 	var seen []string
 	var lock sync.Mutex
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -518,7 +518,7 @@ func TestHealthReadsBoundedPagesAndReviewedNamespace(t *testing.T) {
 	t.Cleanup(s.Close)
 	path := withSource(t, t.TempDir(), "target.yaml", s.URL+"/prefix", serverCA(s), "    token: fixture")
 	c := discover(t, path)
-	session := approve(t, c, c.Search("")[0])
+	session := openSession(t, c, c.Search("")[0])
 	sum, err := session.Summary(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -579,7 +579,7 @@ func TestResourceExplorerScopesAndSafeProjection(t *testing.T) {
 	if len(requests) != 0 {
 		t.Fatal("discovery sent an API request")
 	}
-	session := approve(t, c, c.Search("")[0])
+	session := openSession(t, c, c.Search("")[0])
 	ns := resource.Scope{Namespace: "ops"}
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
@@ -641,7 +641,7 @@ func TestCRDCatalogAndMetadataOnlyInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := approve(t, c, c.Search("")[0])
+	session := openSession(t, c, c.Search("")[0])
 	crds, err := session.Inventory(t.Context(), resource.Collection{Kind: resource.Definitions}, resource.Scope{})
 	if err != nil || crds.State != kube.Responded || len(crds.Objects) != 1 || len(crds.Objects[0].Customs) != 2 {
 		t.Fatalf("unexpected CRD catalog %+v %v", crds, err)
@@ -687,7 +687,7 @@ func TestConfiguredCustomDiscoveryWhenDefinitionsAreForbidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := approve(t, c, c.Search("")[0]).Inventory(t.Context(), resource.Collection{Kind: resource.Definitions}, resource.Scope{})
+	out, err := openSession(t, c, c.Search("")[0]).Inventory(t.Context(), resource.Collection{Kind: resource.Definitions}, resource.Scope{})
 	if err != nil || len(out.Objects) != 1 || out.State != kube.Forbidden || seen.Load() != 2 {
 		t.Fatalf("unexpected discovery fallback %+v %v, request count %d", out, err, seen.Load())
 	}
@@ -696,7 +696,7 @@ func TestConfiguredCustomDiscoveryWhenDefinitionsAreForbidden(t *testing.T) {
 	}
 }
 
-func TestMetricsReadsUseReviewedScopeAndPreserveBaselineTrust(t *testing.T) {
+func TestMetricsReadsUseSelectedScopeAndPreserveSource(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	birth := now.Add(-time.Minute).Format(time.RFC3339)
 	stamp := now.Format(time.RFC3339)
@@ -734,7 +734,7 @@ func TestMetricsReadsUseReviewedScopeAndPreserveBaselineTrust(t *testing.T) {
 	if len(requests) != 0 {
 		t.Fatal("discovery sent an API request")
 	}
-	session := approve(t, c, c.Search("")[0])
+	session := openSession(t, c, c.Search("")[0])
 	ns := resource.Scope{Namespace: "ops"}
 	pods := resource.Collection{Kind: resource.Pods}
 	list, err := session.InventoryWithMetrics(t.Context(), pods, ns)
@@ -785,7 +785,7 @@ func TestMetricsAccessStatesAreIndependentOfInventory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := withSource(t, dir, name+".yaml", server.URL+"/"+name, serverCA(server), "    token: fixture")
 			c := discover(t, p)
-			out, err := approve(t, c, c.Search("")[0]).InventoryWithMetrics(t.Context(),
+			out, err := openSession(t, c, c.Search("")[0]).InventoryWithMetrics(t.Context(),
 				resource.Collection{Kind: resource.Pods}, resource.Scope{Namespace: "ops"})
 			if err != nil || len(out.Objects) != 1 || out.State != kube.Responded {
 				t.Fatalf("metrics error hid inventory: %+v %v", out, err)

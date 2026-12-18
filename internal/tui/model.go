@@ -17,7 +17,6 @@ type screen uint8
 const (
 	dashboard screen = iota
 	explorer
-	review
 	issues
 	help
 	palette
@@ -42,16 +41,18 @@ type Model struct {
 	sidebar        bool
 	detail         bool
 	full           bool
-	reviewed       fleet.Entry
-	notes          map[fleet.ID]string
+	current        fleet.ID
+	startupNote    string
+	notes          map[fleet.ID]error
 	width          int
 	height         int
 	dark           bool
 	loading        bool
-	busy           bool
+	opening        fleet.ID
 	failure        string
-	cancel         context.CancelFunc
-	sequence       uint64
+	openCancel     context.CancelFunc
+	openSeq        uint64
+	discoverySeq   uint64
 	browser        *resourceView
 	resourceSeq    uint64
 	resourceCancel context.CancelFunc
@@ -71,7 +72,7 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 	return &Model{
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
-		width: 100, height: 28, nearLimit: 90, notes: make(map[fleet.ID]string),
+		width: 100, height: 28, nearLimit: 90, notes: make(map[fleet.ID]error),
 	}
 }
 
@@ -81,7 +82,7 @@ type discovered struct {
 	err      error
 }
 
-type approved struct {
+type opened struct {
 	sequence uint64
 	entry    fleet.Entry
 	session  *app.Session
@@ -101,7 +102,7 @@ func clockTick() tea.Cmd {
 }
 
 func (m *Model) discover() tea.Cmd {
-	service, ctx, seq := m.app, m.ctx, m.sequence
+	service, ctx, seq := m.app, m.ctx, m.discoverySeq
 	return func() tea.Msg {
 		catalog, err := service.Discover(ctx)
 		return discovered{sequence: seq, catalog: catalog, err: err}
@@ -109,18 +110,19 @@ func (m *Model) discover() tea.Cmd {
 }
 
 func (m *Model) Close() {
-	m.stopApproval()
+	m.discoverySeq++
+	m.stopOpening()
 	m.monitor.Close()
 	m.leaveResources()
 }
 
-func (m *Model) stopApproval() {
-	m.sequence++
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
+func (m *Model) stopOpening() {
+	m.openSeq++
+	if m.openCancel != nil {
+		m.openCancel()
+		m.openCancel = nil
 	}
-	m.busy = false
+	m.opening = fleet.ID{}
 }
 
 func (m *Model) activeID() fleet.ID {
@@ -158,27 +160,36 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 	case discovered:
-		if msg.sequence != m.sequence {
+		if msg.sequence != m.discoverySeq {
 			return m, nil
 		}
 		m.loading = false
 		if msg.err == nil {
-			active := m.activeID()
+			previous := m.activeID()
 			m.catalog = msg.catalog
 			m.fleetRows = msg.catalog.Search("")
 			m.active = 0
-			m.selectID(active)
+			active, note := msg.catalog.Active()
+			m.current, m.startupNote = active.ID, note
+			m.selectID(previous)
+			if m.current != (fleet.ID{}) {
+				m.selectID(m.current)
+			}
 			m.updateRows()
+			m.selectContextRow(m.activeID())
+			if m.current != (fleet.ID{}) {
+				return m, m.connect(active)
+			}
 		} else {
 			m.failure = "Discovery could not complete."
 		}
-	case approved:
-		return m, m.applyApproval(msg)
+	case opened:
+		return m, m.applyOpened(msg)
 	case resourceReply:
 		m.applyResource(msg)
 	case app.PollResult:
 		if m.monitor.Apply(msg, m.now()) && msg.Err != nil {
-			m.notes[msg.Target()] = msg.Err.Error()
+			m.notes[msg.Target()] = msg.Err
 			if m.browser != nil && msg.Target() == m.activeID() {
 				m.resetResource()
 			}
@@ -236,23 +247,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch k {
 	case "esc":
-		if m.busy {
-			m.stopApproval()
-		}
-		m.screen, m.scroll, m.failure = m.back, 0, ""
+		m.screen, m.scroll = m.back, 0
 	case "up", "k":
 		m.scroll = max(0, m.scroll-1)
 	case "down", "j":
 		m.scroll = min(m.scroll+1, max(0, len(m.panelLines())-m.panelHeight()))
-	case "t":
-		if m.screen == review {
-			return m.approve()
-		}
-	case "r":
-		if m.screen == review {
-			m.monitor.Retry(m.reviewed.ID, m.now())
-			return m.schedule()
-		}
 	}
 	return nil
 }
@@ -285,12 +284,7 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 		if m.loading || len(m.fleetRows) == 0 {
 			return nil
 		}
-		e := m.fleetRows[m.active]
-		if _, trusted := m.monitor.Status(e.ID); !trusted {
-			m.openReview(e, dashboard)
-		} else {
-			m.detail, m.sidebar, m.scroll = true, false, 0
-		}
+		return m.selectTarget(m.fleetRows[m.active])
 	case "esc", "o":
 		m.leaveResources()
 		m.detail, m.scroll = false, 0
@@ -300,11 +294,16 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 		return m.openResource(resource.Collection{Kind: resource.Pods})
 	case "c", "/":
 		m.screen = explorer
+		m.selectContextRow(m.activeID())
 		if key == "/" {
 			return m.filter.Focus()
 		}
 	case "r":
-		m.monitor.Retry(m.activeID(), m.now())
+		id := m.activeID()
+		if !m.loading && m.notes[id] != nil {
+			return m.connect(m.fleetRows[m.active])
+		}
+		m.monitor.Retry(id, m.now())
 		return m.schedule()
 	case ":":
 		m.screen, m.scroll = palette, 0
@@ -332,7 +331,7 @@ func (m *Model) explore(key string) tea.Cmd {
 		m.selected = max(0, len(m.rows)-1)
 	case "enter":
 		if !m.loading && len(m.rows) > 0 {
-			m.openReview(m.rows[m.selected], explorer)
+			return m.selectTarget(m.rows[m.selected])
 		}
 	case "i":
 		if m.catalog != nil {
@@ -343,7 +342,7 @@ func (m *Model) explore(key string) tea.Cmd {
 	case "r":
 		if !m.loading {
 			m.Close()
-			m.notes = make(map[fleet.ID]string)
+			m.notes = make(map[fleet.ID]error)
 			m.loading, m.failure = true, ""
 			return m.discover()
 		}
@@ -351,14 +350,11 @@ func (m *Model) explore(key string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) openReview(e fleet.Entry, from screen) {
-	old := m.activeID()
+func (m *Model) selectTarget(e fleet.Entry) tea.Cmd {
+	m.leaveResources()
 	m.selectID(e.ID)
-	if m.browser != nil && old != m.activeID() {
-		m.setDefaultScope()
-		m.resetResource()
-	}
-	m.reviewed, m.screen, m.back, m.scroll, m.failure = e, review, from, 0, ""
+	m.screen, m.detail, m.sidebar, m.scroll = dashboard, true, false, 0
+	return m.connect(e)
 }
 
 func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
@@ -399,54 +395,59 @@ func (m *Model) updateRows() {
 	}
 	m.rows = m.catalog.Search(m.filter.Value())
 	m.selected = 0
+	m.selectContextRow(selected)
+}
+
+func (m *Model) selectContextRow(id fleet.ID) {
 	for i, entry := range m.rows {
-		if entry.ID == selected {
+		if entry.ID == id {
 			m.selected = i
-			break
+			return
 		}
 	}
 }
 
-func (m *Model) approve() tea.Cmd {
-	e := m.reviewed
-	_, trusted := m.monitor.Status(e.ID)
-	if m.loading || m.busy || trusted || e.Blocked != "" || m.notes[e.ID] != "" {
+func (m *Model) connect(e fleet.Entry) tea.Cmd {
+	if m.loading || e.ID == m.opening {
+		return nil
+	}
+	m.stopOpening()
+	if m.monitor.Session(e.ID) != nil || e.Blocked != "" || errors.Is(m.notes[e.ID], fleet.ErrChanged) {
 		return nil
 	}
 	if m.monitor.Count() >= app.FleetLimit {
-		m.failure = "Monitoring limit reached. Stop a target from the command palette first."
+		m.notes[e.ID] = errors.New("Monitoring limit reached. Stop a target from the command palette first.")
 		return nil
 	}
-	m.stopApproval()
+	delete(m.notes, e.ID)
 	ctx, cancel := context.WithCancel(m.ctx)
-	m.cancel = cancel
-	m.busy, m.failure = true, ""
-	catalog, seq := m.catalog, m.sequence
+	m.openCancel, m.opening = cancel, e.ID
+	catalog, seq := m.catalog, m.openSeq
 	return func() tea.Msg {
-		session, err := catalog.Approve(ctx, e)
+		session, err := catalog.OpenSession(ctx, e)
 		if session != nil && ctx.Err() != nil {
 			session.Close()
 			session = nil
 		}
-		return approved{sequence: seq, entry: e, session: session, err: err}
+		return opened{sequence: seq, entry: e, session: session, err: err}
 	}
 }
 
-func (m *Model) applyApproval(msg approved) tea.Cmd {
-	if msg.sequence != m.sequence {
+func (m *Model) applyOpened(msg opened) tea.Cmd {
+	if msg.sequence != m.openSeq {
 		if msg.session != nil {
 			msg.session.Close()
 		}
 		return nil
 	}
-	m.stopApproval()
+	m.stopOpening()
 	if msg.err != nil {
 		if !errors.Is(msg.err, context.Canceled) {
-			m.failure = msg.err.Error()
-			if errors.Is(msg.err, fleet.ErrChanged) {
-				m.notes[msg.entry.ID] = m.failure
-			}
+			m.notes[msg.entry.ID] = msg.err
 		}
+		return nil
+	}
+	if msg.session == nil {
 		return nil
 	}
 	if !m.monitor.Enable(msg.entry, msg.session, m.now()) {

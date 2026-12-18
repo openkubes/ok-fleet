@@ -2,6 +2,8 @@
 
 **Recommendation: GO for private Run 1 (WP01), pending explicit owner authorization and acceptance of the context and trust UX.** Start with fixture-based discovery, context identity, isolated clients and a read-only connectivity probe. Keep the public product and binary names open. Run 1 authorization covers WP01 only.
 
+The Run 4 refinement supersedes this historical decision’s manual confirmation workflow. See the [current architecture decision](02-ADR-001-ARCHITECTURE.md).
+
 ## Baseline and scope
 
 Reviewed the complete [OK-259 epic](https://kubernauts.atlassian.net/browse/OK-259) and [Product & Engineering Specification v0.1](00-PRODUCT-SPECIFICATION.md) at commit `3adf16326d0d53db49b6c219cad532e3381b9745`. The pinned document was the sole tracked file and matched the private repository’s default-branch head at intake. Jira listed no children, comments, attachments, or issue or remote links. The epic defines WP00–03 as the original MVP boundary. The owner-approved spec adds read-only metrics, sorting and filtering, scheduled separately in Run 4. Use this combined scope for planning.

@@ -56,34 +56,43 @@ type Issue struct {
 }
 
 type Registry struct {
-	entries   []Entry
-	issues    []Issue
-	sourceDir map[string]string
+	entries    []Entry
+	issues     []Issue
+	sourceDir  map[string]string
+	active     Entry
+	activeNote string
 }
 
 type candidate struct {
 	path, root string
+	configured bool
 }
 
 func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 	r := &Registry{sourceDir: make(map[string]string)}
 	files := r.candidates(ctx, inputs)
 	remaining := int64(maxTotalBytes)
+	var current string
+	var configured int
+	truncated := len(inputs.Files) > maxCandidates
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if len(r.entries) >= maxContexts {
+			truncated = truncated || f.configured
 			r.addIssue("", "Context limit reached. Remaining sources were skipped.")
 			break
 		}
 		size := min(int64(maxSourceSize), remaining)
 		if size == 0 {
+			truncated = truncated || f.configured
 			r.addIssue("", "Total byte limit reached. Remaining sources were skipped.")
 			break
 		}
 		raw, err := readRegular(f.root, f.path, size)
 		if err != nil {
+			truncated = truncated || f.configured && errors.Is(err, errFileSize)
 			r.addIssue(f.path, sourceError(err))
 			continue
 		}
@@ -93,8 +102,13 @@ func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 			r.addIssue(f.path, "Invalid kubeconfig.")
 			continue
 		}
+		if f.configured && current == "" {
+			current = config.CurrentContext
+		}
 		if len(config.Contexts) == 0 {
-			r.addIssue(f.path, "No contexts in this file.")
+			if !f.configured || config.CurrentContext == "" {
+				r.addIssue(f.path, "No contexts in this file.")
+			}
 			continue
 		}
 		r.sourceDir[f.path] = f.root
@@ -108,12 +122,40 @@ func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 		for _, name := range names[:retained] {
 			r.entries = append(r.entries, describe(ID{Source: f.path, Context: name}, rev, config))
 		}
+		if f.configured {
+			configured += retained
+		}
 		if retained < len(names) {
+			truncated = truncated || f.configured
 			r.addIssue(f.path, "Context limit reached. Additional context records were skipped.")
 		}
 	}
 	r.identify(inputs.Aliases)
+	r.setActive(current, configured, truncated)
 	return r, ctx.Err()
+}
+
+// Active returns the startup context, or a status message when no configured
+// file can identify one. Directory discoveries only participate in manual selection.
+func (r *Registry) Active() (Entry, string) { return r.active, r.activeNote }
+
+func (r *Registry) setActive(current string, configured int, truncated bool) {
+	switch {
+	case truncated:
+		r.activeNote = "Discovery limits prevented resolving the current context."
+	case current == "":
+		r.activeNote = "No current context declared in configured files."
+	default:
+		// Configured files precede directory scans. Preserve the first context
+		// definition in file order without merging its cluster or user records.
+		for _, entry := range r.entries[:configured] {
+			if entry.ID.Context == current {
+				r.active = entry
+				return
+			}
+		}
+		r.activeNote = "Current context was not found in configured files."
+	}
 }
 
 func describe(id ID, rev Revision, config *api.Config) Entry {
@@ -195,7 +237,7 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 	var files []candidate
 	seen := make(map[string]bool)
 	examined := 0
-	add := func(p, root string) {
+	add := func(p, root string, configured bool) {
 		resolved, err := canonical(p)
 		switch {
 		case err != nil:
@@ -204,7 +246,7 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 			r.addIssue(p, sourceError(errOutside))
 		case !seen[resolved]:
 			seen[resolved] = true
-			files = append(files, candidate{path: resolved, root: root})
+			files = append(files, candidate{path: resolved, root: root, configured: configured})
 		}
 	}
 	for _, p := range inputs.Files {
@@ -217,7 +259,7 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 			r.addIssue(p, "Source directory could not be resolved.")
 			continue
 		}
-		add(p, root)
+		add(p, root, true)
 	}
 	for _, dir := range inputs.Directories {
 		if ctx.Err() != nil || examined == maxCandidates {
@@ -250,7 +292,7 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 			}
 			examined++
 			if !child.IsDir() {
-				add(filepath.Join(root, child.Name()), root)
+				add(filepath.Join(root, child.Name()), root, false)
 			}
 		}
 	}
@@ -310,8 +352,7 @@ func (r *Registry) current(e Entry) ([]byte, error) {
 	return raw, nil
 }
 
-// OpenMaterial is called only after explicit session confirmation. It
-// reconstructs material from the same source revision shown during review.
+// OpenMaterial reconstructs credentials for the selected source revision.
 func (r *Registry) OpenMaterial(e Entry) (Material, error) {
 	raw, err := r.current(e)
 	if err != nil {

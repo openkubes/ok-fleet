@@ -246,7 +246,7 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case "enter":
-		if m.monitor.Session(m.activeID()) == nil {
+		if (m.sidebar && !m.full) || m.monitor.Session(m.activeID()) == nil {
 			return nil, false
 		}
 		if !b.inside && !b.loading && len(b.table) != 0 {
@@ -298,8 +298,11 @@ func (m *Model) resourceLines(width, height int) []string {
 	if b.message != "" {
 		out = append(out, safe(b.message))
 	}
+	if len(m.fleetRows) == 0 {
+		return append(out, "", "No target selected.")
+	}
 	if m.monitor.Session(m.activeID()) == nil {
-		return append(out, "", "Review and trust the selected target to browse resources.")
+		return append(out, "", m.unmonitoredStatus(m.fleetRows[m.active])+" · Enter opens target health.")
 	}
 	if b.loading {
 		out = append(out, "Loading resource list…")
@@ -359,15 +362,15 @@ func (m *Model) objectLines(width int) []string {
 			out = append(out, fmt.Sprintf("%s · %s · %s · ready %t · restarts %d", safe(c.Name), c.Role, c.State, c.Ready, c.Restarts))
 		}
 		for i, custom := range o.Customs {
-			trust := "blocked by resource allowlist"
+			access := "blocked by resource allowlist"
 			if custom.Allowed {
-				trust = "metadata only"
+				access = "metadata only"
 			}
 			marker := "  "
 			if i == b.custom {
 				marker = "› "
 			}
-			out = append(out, marker+safe(custom.Key.String())+"  ·  "+trust)
+			out = append(out, marker+safe(custom.Key.String())+"  ·  "+access)
 		}
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(out, "\n"), max(1, width), true), "\n")

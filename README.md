@@ -2,7 +2,7 @@
 
 One Terminal. Any Cluster.
 
-This private working build delivers context discovery, a persistent fleet sidebar, and explicitly trusted read-only fleet health. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+This private working build delivers context discovery, a persistent fleet sidebar, and read-only fleet health starting with the active Kubernetes context. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
 
 ## Build and verify
 
@@ -29,20 +29,21 @@ On Linux set `--font` to an installed path, such as `/usr/share/fonts/truetype/d
 
 ## Context explorer
 
-Run with repeatable `--kubeconfig FILE` and `--directory DIR` options. Directory discovery reads immediate entries only. Explicit inputs replace the default search. With no explicit inputs, the explorer considers files named in `KUBECONFIG` or the default kubeconfig when the variable is unset.
+OK Fleet starts on the active context from `KUBECONFIG` in listed order, or `~/.kube/config` when the variable is unset or empty. Repeatable `--kubeconfig FILE` and `--directory DIR` options replace ambient discovery. The first configured file that declares a nonempty `current-context` supplies the name, and the first configured file that defines that name supplies the context. Cluster and user records come from that context’s own file.
+
+Directory scans read immediate entries and add selectable contexts. A startup with only directory inputs, a missing current context or a blocked active configuration waits for selection. OK Fleet leaves kubeconfig files and their `current-context` values intact.
 
 Set aliases with repeatable `--alias 'NAME=FILE#CONTEXT'` flags. A row’s identity is its canonical source and its exact context name. The explorer marks duplicate names even when a filter displays only one of them.
 
-Press `c` to open the context explorer. Press `/` to filter, arrows to select, and Enter to inspect. Press `t` from the review to confirm session trust and issue the first probe. Press `r` in review to retry, or in the explorer to rescan and clear session trust. Press `i` to inspect source errors. Approval and retry recheck the reviewed kubeconfig revision. The last displayed result records a past probe until retry or rescan checks the source again.
-
+Press `c` to open the context explorer, `/` to filter and Enter to connect to the highlighted source and open target health. Press `i` to see discovery issues. Press `r` in the explorer to rescan and reconnect to the configured active context. The app checks each connection’s source revision around API reads.
 
 ## Fleet dashboard
 
-Use Tab to change focus and the arrow keys to select a target. Enter opens target health or opens trust review for a new target. Press `f` for fullscreen, `o` for fleet overview, `:` for navigation and selected-target session commands, and `r` to retry the selected trusted session. Use the command palette to stop monitoring and revoke a target's session trust.
+Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously connected targets stay in the fleet monitor until stopped from the palette, rescanned or closed.
 
-After confirmation, the app polls the exact reviewed HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
+For each connected target, the app polls its configured HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
 
-Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked.
+Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked. Native Kubernetes RBAC applies to every request, alongside the local read-only request policy.
 
 ## Resource explorer
 

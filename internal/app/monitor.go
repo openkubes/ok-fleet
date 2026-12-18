@@ -75,7 +75,7 @@ func NewMonitor() *Monitor {
 	return &Monitor{targets: make(map[fleet.ID]*watched)}
 }
 
-// Session returns the approved read session for a foreground view.
+// Session returns the active read session for a foreground view.
 func (m *Monitor) Session(id fleet.ID) *Session {
 	if t := m.targets[id]; t != nil {
 		return t.session
@@ -185,7 +185,7 @@ func (m *Monitor) Next(now time.Time, preferred fleet.ID) []Poll {
 	return jobs
 }
 
-// Apply rejects a reply from any previous approval, even after reusing an ID.
+// Apply rejects a reply from any previous monitoring session, even after reusing an ID.
 func (m *Monitor) Apply(r PollResult, now time.Time) bool {
 	t := m.targets[r.poll.ID]
 	if t == nil || t.pending != r.poll.token || t.revision != r.poll.revision {

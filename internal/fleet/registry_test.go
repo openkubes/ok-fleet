@@ -175,3 +175,50 @@ func TestDiscoveryLimits(t *testing.T) {
 		t.Fatalf("limit result: %d contexts, %+v", got, r.Issues())
 	}
 }
+
+func TestActiveContextUsesConfiguredOrder(t *testing.T) {
+	dir := t.TempDir()
+	first, second, pointer := filepath.Join(dir, "z.yaml"), filepath.Join(dir, "a.yaml"), filepath.Join(dir, "pointer.yaml")
+	writeFixture(t, first, strings.Replace(configuration("https://first.invalid", "    exec: {command: fixture-only}", shared), "elsewhere", "", 1))
+	writeFixture(t, second, strings.Replace(configuration("https://second.invalid", "    token: value-b", shared), "elsewhere", "shared", 1))
+	writeFixture(t, pointer, "apiVersion: v1\nkind: Config\ncurrent-context: elsewhere\n")
+	split := filepath.Join(t.TempDir(), "split.yaml")
+	writeFixture(t, split, "apiVersion: v1\nkind: Config\ncurrent-context: shared\n")
+
+	for _, tc := range []struct {
+		name    string
+		files   []string
+		source  string
+		note    string
+		blocked bool
+	}{
+		{name: "first definition wins even if second declares it", files: []string{first, second}, source: first, blocked: true},
+		{name: "reversed order selects other duplicate", files: []string{second, first}, source: second},
+		{name: "first current context wins", files: []string{pointer, second}, note: "was not found"},
+		{name: "directory-only remains inert", note: "No current context"},
+		{name: "directory cannot supply definition", files: []string{split}, note: "was not found"},
+		{name: "directory cannot supply declaration", files: []string{first}, note: "No current context"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := Scan(t.Context(), Inputs{Files: tc.files, Directories: []string{dir}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows := r.Search("shared"); len(rows) != 2 || !rows[0].Duplicate || !rows[1].Duplicate {
+				t.Fatalf("same-name rows were lost: %+v", rows)
+			}
+			entry, note := r.Active()
+			var expected string
+			if tc.source != "" {
+				expected, err = canonical(tc.source)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if entry.ID.Source != expected || (entry.Blocked != "") != tc.blocked || !strings.Contains(note, tc.note) ||
+				(tc.source != "" && (note != "" || entry.ID.Context != "shared")) {
+				t.Fatalf("active = %+v, %q", entry, note)
+			}
+		})
+	}
+}

@@ -4,31 +4,24 @@ Based on the [owner-approved specification](00-PRODUCT-SPECIFICATION.md). Labels
 
 ## Operator workflow
 
-1. Open OK Fleet. Inspect detected contexts and explicit conflicts before any network call. Search context name, alias or source path, then choose a row. Its review screen shows source, context, cluster, namespace, account label, server and credential mechanism. Trust a selected target for the session. Show unsupported auth, missing references and insecure TLS as readable states before connection.
+1. Open OK Fleet. The fleet dashboard starts checking the configured active context when its source and authentication are usable. The context explorer marks the current context and duplicate names. Search by name, alias or source path, then press Enter once to connect to the exact selected row. Target health displays source, context, cluster, namespace, account label, server and authentication mechanism. Show missing or blocked active configuration as a readable state and keep other targets selectable.
 2. Keep the fleet sidebar and target breadcrumb as the operator moves between Overview, Nodes, Pods, Deployments, Services, Namespaces and CRDs. Distinguish an offline neighbor from the active target. Use cluster/context, namespace and resource in the active breadcrumb. A cluster-scoped view explicitly shows that scope. Fullscreen retains the breadcrumb and read-only state.
 3. Filter and sort a resource table, open basic read-only details, then return to the same selection when it still exists. Keep selection stable by stable object identity, normally context ID plus GVR and UID. A recreated object with the same name receives a new identity. Sort menu exposes both directions, filter and sort stay visible, and table presets and horizontal scrolling handle narrow screens.
 4. Open a pod, inspect its containers, readiness, restarts, structured conditions and metrics. Keep all four ratios available in the operations preset, with an absolute usage/request/limit metrics preset and configurable columns. Show age and independent missing-data reasons. The command palette searches current-target navigation and approved actions. Suggested bindings and palette remain as in the specification. Verify light, dark and monochrome with text or symbols for every state.
 
-### Run 1 context and trust sketch
-
-This sketch extends the specification’s context explorer with fictional inputs. The stock fleet, resource and container wireframes remain the reference for their later runs.
+### Context explorer
 
 ```text
-okf | Context explorer                                           READ ONLY
+OK Fleet | Context explorer                                   READ ONLY
 Filter /: edge                     2 contexts   Same context name
-   ALIAS       CONTEXT  SOURCE                    TRUST     CONNECTION
->  edge-lab    edge     ~/.kube/lab.yaml           Review    Disconnected
-   edge-stage  edge     ~/.kube/stage.yaml         Review    Disconnected
+   ALIAS       CONTEXT  SOURCE                    CURRENT   CONNECTION
+>  edge-lab    * edge   ~/.kube/lab.yaml           Yes       API responded
+   edge-stage  * edge   ~/.kube/stage.yaml                   Not connected
 
-Review selected context
-  Context edge  |  Cluster edge-lab  |  Namespace ops  |  Account viewer
-  Server https://edge-lab.example.invalid  |  Authentication client cert
-  Files referenced by this context: CA, client certificate and client key
-
-Enter Review / Trust this session     Esc Back     ? Help
+/ Filter    Enter Connect    i Issues    r Rescan    Esc Fleet
 ```
 
-Selecting a row opens the review without connecting. The review presents a separate confirm action. Rendering states include loading, empty, forbidden (403), unauthorized (401), offline, stale and partial. Retry operates on the affected target. Display unsupported configuration and TLS rejection with actionable reasons. Sanitize strings before display. The proposed Run 1 test case uses two identical context names. Choosing the first row keeps routing tied to its source and resolved target throughout the session.
+The first configured file that sets a nonempty `current-context` supplies the name. The first configured definition of the name is the startup target. Browsing the list leaves other contexts idle. Use a deliberate selection to connect and retain the same source identity through resource and metrics views. Retry operates on the affected target. Show actionable TLS, authentication and configuration errors. Sanitize strings before display.
 
 ### Fleet health and reachability
 
@@ -67,12 +60,13 @@ Numeric comparators use canonical unrounded quantities or ratios. Both direction
 
 ## Run acceptance matrix
 
-The Run 0 upstream probes cover dependency behavior only. Every row below is pending product implementation and execution. Record toolchain, fixture seed, elapsed times, resources and redacted request evidence with the result.
+Record toolchain, fixture seed, elapsed times, resources and redacted request evidence for each qualified run. The startup behavior below supersedes the Run 1 confirmation flow.
 
 | Gate | Scenario | Pass evidence |
 | --- | --- | --- |
 | Run 1 / discovery and input | At least 100 contexts across synthetic files, duplicate names and endpoints, aliases, a missing stanza, oversized or malformed input, special files, bounded directories and source-relative references. | Every eligible context is discoverable and distinguishable. Errors and limits identify the affected source. Repeated fuzzy query order is deterministic. Input SHA-256 hashes, modes and directory inventories match before and after the test. |
-| Run 1 / inert and trusted states | Untrusted files contain exec/proxy/references. Include an expiring or changed trust target, unsupported auth, a bad CA, an approved static token and approved mTLS. | No side effects on discovery. Fixture references are accessed only after the appropriate trust decision. Credential-free evidence shows the blocked reason, with trusted requests using only the selected account. |
+| Run 4 refinement / configured startup | Default kubeconfig, unset or empty `KUBECONFIG`, ordered multi-file inputs, repeatable CLI files overriding ambient inputs, duplicate names, separate declaration, absent name, directory-only discovery and blocked active auth. | Only the first configured definition receives startup egress. Other rows remain idle until one Enter selects the exact file identity. An unresolved or blocked target sends no requests. File hashes, modes and `current-context` are unchanged. |
+| Run 4 refinement / connection safeguards | Include exec, proxy, out-of-directory references, revised sources, a bad CA, a supported static token and mTLS. | Discovery parses source metadata only. Unsupported inputs are blocked before requests. The selected source must retain its revision. Requests use the correct account and permitted routes, respect TLS and RBAC, and reject redirects without following them. |
 | Run 1 / independent clients | Two same-name contexts point at separate loopback TLS endpoints. A third target shares an origin with another context but has distinct credentials. Switch repeatedly with a delayed response. | Every request matches target and account. Late generations are discarded. No current-context or credential writes. Redirection and unsupported TLS/proxy settings are rejected. |
 | Run 1 / request and failure budget | Ten reachable mock targets plus one deliberately unreachable or stalled target in a fixture expansion. Provide 401, 403, 429 and 5xx cases. Exercise retries and cancellation under a fixed overall timeout. | Within the 4-slot/1-per-target budget, a healthy target returns within 2 seconds on the documented local fixture and all ten reachable probes complete within 10 seconds. Stalled requests terminate within the 5-second call deadline plus up to one second of fixture tolerance. In-flight count returns to baseline, retry is scoped, and request captures contain only the selected endpoint and approved `GET /version`. |
 | Run 1 / dependency and provider gate | Inspect the actual source and import closure. Establish the auth methods expected at live sites without reading credential values. | Pinned and verified Go/module graph, current vulnerability scan and checked license/notice inventory. Record explicit exec/proxy support decisions before planning site qualification. |

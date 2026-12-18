@@ -49,7 +49,7 @@ class CaptureStream(pyte.ByteStream):
 
 
 class Terminal:
-    def __init__(self, binary, args, home, width, height, monochrome=False, light=False):
+    def __init__(self, binary, args, home, width, height, monochrome=False, light=False, kubeconfigs=()):
         self.light = light
         self.screen = CaptureScreen(width, height)
         self.stream = CaptureStream(self.screen)
@@ -61,6 +61,8 @@ class Terminal:
         }
         if monochrome:
             env["NO_COLOR"] = "1"
+        if kubeconfigs:
+            env["KUBECONFIG"] = os.pathsep.join(map(str, kubeconfigs))
         try:
             self.process = subprocess.Popen(
                 [str(binary), *args], stdin=slave, stdout=slave, stderr=slave,
@@ -194,7 +196,7 @@ class Version(BaseHTTPRequestHandler):
             time.sleep(5.15)
         pod = pod_object("worker", "Running", "500m", "1", self.server.started)
         node = {"metadata": {"uid": "node-one", "name": "node-one", "creationTimestamp": self.server.started},
-                "status": {"conditions": [{"type": "Ready", "status": "True"}],
+                "status": {"conditions": [{"type": "Ready", "status": "False" if target == "degraded" else "True"}],
                            "allocatable": {"cpu": "2", "memory": "8Gi"}}}
         if route == "version":
             data = {"gitVersion": "v1.37.4+fixture"}
@@ -255,12 +257,13 @@ class Version(BaseHTTPRequestHandler):
         pass
 
 
-def source(home, filename, endpoint, credential, context):
+def source(home, filename, endpoint, credential, context, cluster=None):
     file = home / filename
+    cluster = cluster or filename.removesuffix(".yaml")
     file.write_text(f"""apiVersion: v1
 kind: Config
 clusters:
-- name: {filename.removesuffix(".yaml")}
+- name: {cluster}
   cluster:
     server: {endpoint}
     certificate-authority: fixture.crt
@@ -270,33 +273,32 @@ users:
 {credential}
 contexts:
 - name: {context}
-  context: {{cluster: {filename.removesuffix(".yaml")}, user: viewer, namespace: ops}}
-current-context: elsewhere
+  context: {{cluster: {cluster}, user: viewer, namespace: ops}}
+current-context: {context}
 """, encoding="utf-8")
     file.chmod(0o600)
     return file
 
 
 def inventory(home):
-    return {p.name: (p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()) for p in home.iterdir()}
+    return {str(p.relative_to(home)): (p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest())
+            for p in home.rglob("*") if p.is_file()}
 
 
 def capture(args, home, api):
     origin = f"https://127.0.0.1:{api.server_port}"
     lab = source(home, "lab.yaml", origin + "/lab", "    token: fixture-lab", "lab-context")
-    cmd = ["--kubeconfig", str(lab)]
+    degraded = source(home, "degraded.yaml", origin + "/degraded", "    token: fixture-degraded", "lab-context")
+    default_dir = home / ".kube"
+    default_dir.mkdir()
+    (default_dir / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
+    source(default_dir, "config", origin + "/lab", "    token: fixture-lab", "lab-context", cluster="default-lab")
     before = inventory(home)
-    esc, down = b"\x1b", b"\x1b[B"
-    terminal = Terminal(args.binary, cmd, home, 128, 40)
+    esc, down, up = b"\x1b", b"\x1b[B", b"\x1b[A"
+    terminal = Terminal(args.binary, [], home, 128, 40, kubeconfigs=(lab, degraded))
     try:
-        terminal.wait("Fleet overview", "lab/lab-context", "Review to trust")
-        terminal.send(b"\r")
-        terminal.wait("Context review", "t Trust & probe")
-        assert not api.requests, "unconfirmed review contacted the fixture"
-        terminal.send(b"t")
-        terminal.wait("Trusted this session", "API responded")
-        terminal.send(esc)
-        terminal.wait("Fleet overview", "Observed CPU 25%", "MEM 50%", "Enter Open")
+        terminal.wait("Fleet overview", "lab/lab-context", "Observed CPU 25%", "MEM 50%", "Not connected")
+        assert len(api.requests) == 4 and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
         terminal.capture(args.output, "01-fleet-weighted-utilization", args.font)
         terminal.send(b"x")
         terminal.wait("Resource explorer", "%C/R", "%M/L", "196%", "93%", "worker")
@@ -323,11 +325,44 @@ def capture(args, home, api):
         terminal.send(b"\r")
         terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%", "93%", "MEM limit")
         terminal.capture(args.output, "06-container-metrics-and-limit-bars", args.font)
+
+        terminal.send(esc)
+        terminal.wait("PODS", "worker")
+        terminal.send(b"c")
+        terminal.wait("Context explorer", "CURRENT", "Not connected", "Same context name", "Enter Connect")
+        terminal.capture(args.output, "07-duplicate-contexts", args.font)
+        assert len(api.requests) == 8 and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
+        terminal.send(up + b"\r")
+        terminal.wait("Target health", "degraded/lab-context", "API responded", "Nodes  ·  0/1 ready", "Degraded")
+        terminal.capture(args.output, "08-switch-to-degraded-target", args.font)
+        terminal.send(b"f")
+        terminal.wait("degraded/lab-context", "READ ONLY", "TARGET HEALTH")
+        terminal.capture(args.output, "09-fullscreen-target-health", args.font)
     finally:
         terminal.close()
 
+    assert len(api.requests) == 12, api.requests
+    assert all(path.startswith("/degraded/") for _, path, _ in api.requests[8:]), api.requests
+    switch_requests = list(api.requests)
+
+    cases = (
+        ("default-home", [], (), ("default-lab/lab-context", "Observed CPU 25%"), 4),
+        ("flag-overrides-environment", ["--kubeconfig", str(lab)], (degraded,), ("lab/lab-context", "Observed CPU 25%"), 4),
+        ("directory-only", ["--directory", str(default_dir)], (degraded,), ("No current context declared", "Not connected"), 0),
+    )
+    source_checks = {}
+    for label, flags, env, expected, count in cases:
+        api.requests.clear()
+        terminal = Terminal(args.binary, flags, home, 128, 40, kubeconfigs=env)
+        try:
+            terminal.wait(*expected)
+        finally:
+            terminal.close()
+        assert len(api.requests) == count and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
+        source_checks[label] = list(api.requests)
+
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
-    assert len(api.requests) == 8, api.requests
+    api.requests[:] = switch_requests+[request for requests in source_checks.values() for request in requests]
     assert any(path.endswith("/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker") for _, path, _ in api.requests)
     for method, path, correct in api.requests:
         assert method == "GET" and correct, (method, path)
@@ -335,6 +370,10 @@ def capture(args, home, api):
         "process_exited": True, "fixture_inventory_restored": True,
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
+        "fixture_origin": origin, "startup_context_source": "lab.yaml",
+        "first_switch_request_index": 8, "source_check_request_counts": {
+            name: len(requests) for name, requests in source_checks.items()
+        },
         "dimensions": ["128x40 dark"], "dashboard_cpu": "25%", "dashboard_memory": "50%",
         "pod_cpu_request": "196%", "pod_memory_limit": "93%",
     }, indent=2) + "\n", encoding="utf-8")

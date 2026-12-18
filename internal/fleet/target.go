@@ -12,13 +12,13 @@ import (
 )
 
 var (
-	ErrChanged = errors.New("Kubeconfig changed or disappeared. Rescan and review the context again.")
-	ErrBlocked = errors.New("This context cannot be trusted with the current configuration.")
+	ErrChanged = errors.New("Kubeconfig changed or disappeared. Rescan the sources and select the context again.")
+	ErrBlocked = errors.New("This context cannot connect with the current configuration.")
 	ErrFiles   = errors.New("A credential or CA file is unreadable, outside its approved location, or too large.")
 	ErrToken   = errors.New("The bearer token is empty or invalid.")
 )
 
-// Material contains credentials for one approved target. Keep it out of UI
+// Material contains credentials for one selected target. Keep it out of UI
 // models, diagnostics, and storage.
 type Material struct {
 	Server, TLSServerName, Namespace string

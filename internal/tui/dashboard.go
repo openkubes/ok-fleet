@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,21 @@ func connection(s app.Status) string {
 		return "Checking"
 	}
 	return "Disconnected"
+}
+
+func (m *Model) unmonitoredStatus(e fleet.Entry) string {
+	switch {
+	case e.Blocked != "":
+		return "Blocked"
+	case e.ID == m.opening:
+		return "Connecting"
+	case errors.Is(m.notes[e.ID], fleet.ErrChanged):
+		return "Rescan required"
+	case m.notes[e.ID] != nil:
+		return "Connection failed"
+	default:
+		return "Not connected"
+	}
 }
 
 func age(now, stamp time.Time) string {
@@ -123,12 +139,8 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 			name = m.accent(name)
 		}
 		s, monitored := m.monitor.Status(e.ID)
-		status := "Review to trust"
+		status := m.unmonitoredStatus(e)
 		switch {
-		case e.Blocked != "":
-			status = "Blocked"
-		case m.notes[e.ID] != "":
-			status = "Review again"
 		case monitored && s.Latest.Observed.IsZero():
 			status = connection(s)
 		case monitored && s.Latest.Summary.Connection.State != kube.Responded:
@@ -166,7 +178,16 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 	}
 	out = append(out, m.muted(fmt.Sprintf("Observed CPU %s · MEM %s · %d/%d targets%s",
 		fleetMetrics.CPU.Percent().Percent(), fleetMetrics.Memory.Percent().Percent(), contributing, m.monitor.Count(),
-		coverageMark(fleetMetrics))), "")
+		coverageMark(fleetMetrics))))
+	if m.startupNote != "" {
+		out = append(out, m.muted(m.startupNote+" Select a target with Enter."))
+	} else if m.catalog != nil {
+		current, _ := m.catalog.Active()
+		if current.Blocked != "" {
+			out = append(out, m.muted("Current context blocked · "+current.Blocked))
+		}
+	}
+	out = append(out, "")
 	wide := width >= 77
 	count := max(1, height-len(out)-1)
 	if wide {
@@ -180,14 +201,9 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 		e := m.fleetRows[i]
 		s, monitored := m.monitor.Status(e.ID)
 		name := safe(targetName(e))
-		conn, health, stamp := "Review to trust", "—", "—"
+		conn, health, stamp := m.unmonitoredStatus(e), "—", "—"
 		n, d, cpu, memory := "—", "—", "—", "—"
-		switch {
-		case e.Blocked != "":
-			conn = "Blocked"
-		case m.notes[e.ID] != "":
-			conn = "Review again"
-		case monitored:
+		if monitored {
 			conn = connection(s)
 			if !s.Latest.Observed.IsZero() {
 				health, stamp = string(s.Latest.Health(now)), age(now, s.Latest.Observed)
@@ -240,10 +256,12 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 	switch {
 	case !monitored && e.Blocked != "":
 		out = append(out, "Blocked  ·  "+e.Blocked)
-	case !monitored && m.notes[e.ID] != "":
-		out = append(out, safe(m.notes[e.ID]))
+	case !monitored && m.notes[e.ID] != nil:
+		out = append(out, safe(m.notes[e.ID].Error()))
+	case !monitored && e.ID == m.opening:
+		out = append(out, "Connecting…")
 	case !monitored:
-		out = append(out, "Session trust is required before checking this target.")
+		out = append(out, "Not connected. Press Enter to connect.")
 	case s.Latest.Observed.IsZero():
 		out = append(out, "Connection  "+connection(s), "Health      Waiting for first check")
 	default:
@@ -274,6 +292,7 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 			}
 		}
 	}
+	out = append(out, "", "Server   "+safe(e.Server), "Account  "+safe(e.Account), "Auth     "+safe(e.Auth))
 	return strings.Split(ansi.Hardwrap(strings.Join(out, "\n"), max(1, width), true), "\n")
 }
 

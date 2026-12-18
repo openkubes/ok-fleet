@@ -1,4 +1,4 @@
-// Package app connects the discovery registry to explicitly trusted sessions.
+// Package app opens isolated read sessions for discovered contexts.
 package app
 
 import (
@@ -41,6 +41,8 @@ func (a *App) Discover(ctx context.Context) (*Catalog, error) {
 func (c *Catalog) Search(query string) []fleet.Entry { return c.registry.Search(query) }
 func (c *Catalog) Issues() []fleet.Issue             { return c.registry.Issues() }
 
+func (c *Catalog) Active() (fleet.Entry, string) { return c.registry.Active() }
+
 type Session struct {
 	entry    fleet.Entry
 	catalog  *Catalog
@@ -49,9 +51,9 @@ type Session struct {
 	cancel   context.CancelFunc
 }
 
-// Approve is the trust boundary for an explicit confirmation. It checks the
-// reviewed revision and prepares a session without dialing any endpoint.
-func (c *Catalog) Approve(ctx context.Context, e fleet.Entry) (*Session, error) {
+// OpenSession validates the selected source revision and prepares an isolated
+// client without dialing its endpoint.
+func (c *Catalog) OpenSession(ctx context.Context, e fleet.Entry) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -79,7 +81,7 @@ func (s *Session) Close() {
 	s.client.Close()
 }
 
-// Probe checks the trust revision after waiting for capacity and before any
+// Probe checks the source revision after waiting for capacity and before any
 // request. A changed source invalidates the session even when the name matches.
 func (s *Session) Probe(ctx context.Context) (kube.Result, error) {
 	var result kube.Result
@@ -87,7 +89,7 @@ func (s *Session) Probe(ctx context.Context) (kube.Result, error) {
 	return result, err
 }
 
-// Summary uses the same trust revision, lifecycle and request budget as Probe.
+// Summary uses the same source revision, lifecycle and request budget as Probe.
 func (s *Session) Summary(ctx context.Context) (kube.Summary, error) {
 	var result kube.Summary
 	err := s.read(ctx, func(ctx context.Context) { result = s.client.Summary(ctx) })

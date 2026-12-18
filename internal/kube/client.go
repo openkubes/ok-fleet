@@ -63,10 +63,10 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	endpoint, err := url.Parse(m.Server)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" ||
 		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.RawPath != "" || endpoint.Fragment != "" {
-		return nil, errors.New("The reviewed HTTPS endpoint is invalid.")
+		return nil, errors.New("The configured HTTPS endpoint is invalid.")
 	}
 	if len(validation.IsDNS1123Label(m.Namespace)) != 0 {
-		return nil, errors.New("The reviewed namespace is invalid.")
+		return nil, errors.New("The configured namespace is invalid.")
 	}
 	custom = slices.Clone(custom)
 	for _, key := range custom {
@@ -88,7 +88,7 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	}
 	tlsConfig, err := rest.TLSConfigFor(config)
 	if err != nil {
-		return nil, errors.New("The reviewed CA or client certificate and key are invalid.")
+		return nil, errors.New("The configured CA or client certificate and key are invalid.")
 	}
 	if tlsConfig == nil {
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -104,7 +104,7 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	}
 	auth, err := rest.HTTPWrappersForConfig(config, transport)
 	if err != nil {
-		return nil, errors.New("The reviewed authentication settings could not be used.")
+		return nil, errors.New("The configured authentication settings could not be used.")
 	}
 	client := &http.Client{
 		Transport: readPolicy{origin: *endpoint, routes: paths, explorer: true, custom: custom, next: auth},

@@ -23,89 +23,164 @@ import (
 
 func key(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
 
-func TestContextKeysRequireSeparateConfirmation(t *testing.T) {
+func contextServer(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	var requests atomic.Int32
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("fixture received the wrong method or account")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		switch {
 		case strings.Contains(r.URL.Path, "metrics.k8s.io"):
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		case strings.HasSuffix(r.URL.Path, "/nodes"):
 			fmt.Fprint(w, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/deployments"):
 			fmt.Fprint(w, `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[]}`)
-		default:
+		case r.URL.Path == "/version":
 			fmt.Fprint(w, `{"gitVersion":"v1.37.4"}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(api.Close)
+	return api, &requests
+}
+
+func contextSource(t *testing.T, api *httptest.Server, path, auth string) []byte {
+	t.Helper()
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
-	path := filepath.Join(t.TempDir(), "test.yaml")
-	if err := os.WriteFile(path, fmt.Appendf(nil, `apiVersion: v1
+	body := fmt.Appendf(nil, `apiVersion: v1
 kind: Config
 clusters:
 - name: c
   cluster: {server: %s, certificate-authority-data: %s}
 users:
 - name: u
-  user: {token: private-fixture-token}
+  user: {%s}
 contexts:
 - name: edge
   context: {cluster: c, user: u, namespace: ops}
-`, api.URL, base64.StdEncoding.EncodeToString(ca)), 0600); err != nil {
+current-context: edge
+`, api.URL, base64.StdEncoding.EncodeToString(ca), auth)
+	if err := os.WriteFile(path, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := New(t.Context(), app.New(fleet.Inputs{Files: []string{path}}), "Fixture Fleet")
+	return body
+}
+
+func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
+	current, currentCalls := contextServer(t, "private-current")
+	other, otherCalls := contextServer(t, "private-other")
+	loose, looseCalls := contextServer(t, "private-loose")
+	dir, discovery := t.TempDir(), t.TempDir()
+	currentPath, otherPath := filepath.Join(dir, "z-current.yaml"), filepath.Join(dir, "a-other.yaml")
+	loosePath := filepath.Join(discovery, "loose.yaml")
+	baseline := map[string][]byte{
+		currentPath: contextSource(t, current, currentPath, "token: private-current"),
+		otherPath:   contextSource(t, other, otherPath, "token: private-other"),
+		loosePath:   contextSource(t, loose, loosePath, "token: private-loose"),
+	}
+	m := New(t.Context(), app.New(fleet.Inputs{
+		Files: []string{currentPath, otherPath}, Directories: []string{discovery},
+	}), "Fixture Fleet")
 	t.Cleanup(m.Close)
-	m.Update(m.discover()())
-	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	_, connect := m.Update(m.discover()())
+	if connect == nil || filepath.Base(m.activeID().Source) != "z-current.yaml" || m.current != m.activeID() {
+		t.Fatal("startup did not choose the first configured source")
+	}
+	_, poll := m.Update(connect())
+	if poll == nil || currentCalls.Load()+otherCalls.Load()+looseCalls.Load() != 0 {
+		t.Fatal("client setup made a request or failed to schedule the current context")
+	}
+	m.Update(poll())
+	if currentCalls.Load() != 4 || otherCalls.Load()+looseCalls.Load() != 0 {
+		t.Fatal("startup should check only the configured current context")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 105, Height: 25})
 	m.Update(key('c'))
-	m.Update(key('t'))
-	if requests.Load() != 0 || m.screen != explorer {
-		t.Fatal("confirmation outside review did not stay inert")
-	}
-	if _, cmd := m.Update(key(tea.KeyEnter)); cmd != nil || m.screen != review {
-		t.Fatal("Enter should only open review")
-	}
-	if _, cmd := m.Update(key(tea.KeyEnter)); cmd != nil || requests.Load() != 0 {
-		t.Fatal("a repeated Enter should not approve trust")
-	}
-	view := ansi.Strip(m.View().Content)
-	for _, expected := range []string{"READ ONLY", "edge", "ops", "Static token", "Disconnected", "t Trust & probe"} {
-		if !strings.Contains(view, expected) {
-			t.Fatalf("review missing %q in %q", expected, view)
+	// Select the other duplicate by its visible file and press Enter once.
+	for i, entry := range m.rows {
+		if filepath.Base(entry.ID.Source) == "a-other.yaml" {
+			m.selected = i
 		}
 	}
-	if strings.Contains(view, "private-fixture-token") {
-		t.Fatal("review rendered credential material")
+	view := ansi.Strip(m.View().Content)
+	for _, want := range []string{"READ ONLY", "a-other.yaml", "z-current.yaml", "Same context name", "Enter Connect"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("context explorer missing %q in %q", want, view)
+		}
 	}
-	_, late := m.Update(key('t'))
-	m.Update(key(tea.KeyEsc))
-	m.Update(late())
-	if requests.Load() != 0 || m.monitor.Count() != 0 || m.screen != explorer {
-		t.Fatal("cancelled review accessed the API or retained a late session")
+	if strings.Contains(view, "private-") {
+		t.Fatal("context explorer rendered credential material")
 	}
-	m.Update(key(tea.KeyEnter))
-	_, connect := m.Update(key('t'))
-	_, poll := m.Update(connect())
+	_, cmd := m.Update(key('t'))
+	if cmd != nil || m.screen != explorer || otherCalls.Load() != 0 {
+		t.Fatal("the removed confirmation key affected context selection")
+	}
+	_, connect = m.Update(key(tea.KeyEnter))
+	if connect == nil || m.screen != dashboard || filepath.Base(m.activeID().Source) != "a-other.yaml" {
+		t.Fatal("one Enter should switch to the exact selected source")
+	}
+	_, poll = m.Update(connect())
 	m.Update(poll())
+	if currentCalls.Load() != 4 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
+		t.Fatal("switching contacted an unrelated source or used the wrong context")
+	}
 	result := ansi.Strip(m.View().Content)
-	if requests.Load() != 4 || !strings.Contains(result, "Trusted this session") ||
-		!strings.Contains(result, "API responded") || !strings.Contains(result, "v1.37.4") {
-		t.Fatalf("unexpected trusted state: %s", result)
+	if !strings.Contains(result, "API responded") || !strings.Contains(result, "a-other.yaml") {
+		t.Fatalf("unexpected selected target health: %s", result)
 	}
-	m.Update(key(tea.KeyEsc))
+	m.Update(key('c'))
 	_, rescan := m.Update(key('r'))
-	m.Update(key(tea.KeyEnter))
-	if m.screen != explorer || m.monitor.Count() != 0 {
-		t.Fatal("rescan exposed an obsolete review or kept session trust")
+	if _, cmd := m.Update(key(tea.KeyEnter)); cmd != nil || m.monitor.Count() != 0 {
+		t.Fatal("rescan retained a stale session or allowed a stale selection")
 	}
-	m.Update(rescan())
-	if requests.Load() != 4 || m.monitor.Count() != 0 {
-		t.Fatal("rescan contacted the API or renewed trust")
+	_, connect = m.Update(rescan())
+	_, poll = m.Update(connect())
+	m.Update(poll())
+	if currentCalls.Load() != 8 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
+		t.Fatal("rescan should reconnect only to the configured current context")
+	}
+	for path, want := range baseline {
+		body, err := os.ReadFile(path)
+		info, statErr := os.Stat(path)
+		if err != nil || statErr != nil || string(body) != string(want) || info.Mode().Perm() != 0600 {
+			t.Fatalf("source changed: %s", path)
+		}
 	}
 }
 
+func TestStartupBlocksUnsupportedAuthAndDirectoryDiscovery(t *testing.T) {
+	api, calls := contextServer(t, "fixture")
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "exec.yaml")
+	contextSource(t, api, blocked, "exec: {command: /no-such-ok-fleet-fixture-plugin}")
+	selectable := filepath.Join(dir, "static.yaml")
+	contextSource(t, api, selectable, "token: fixture")
+
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{name: "unsupported current context", files: []string{blocked, selectable}, want: "Credential plugins"},
+		{name: "directory-only discovery", want: "No current context declared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(t.Context(), app.New(fleet.Inputs{Files: tc.files, Directories: []string{dir}}), "Fixture Fleet")
+			defer m.Close()
+			_, cmd := m.Update(m.discover()())
+			if cmd != nil || calls.Load() != 0 || !strings.Contains(ansi.Strip(m.View().Content), tc.want) {
+				t.Fatalf("unexpected startup: %s", ansi.Strip(m.View().Content))
+			}
+		})
+	}
+}
 func TestTerminalSanitization(t *testing.T) {
 	input := "name\x1b[2J\x1b]0;title\x07\n\r\u202e\x00tail"
 	if got := safe(input); got != "nametail" {

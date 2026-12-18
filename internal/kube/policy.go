@@ -20,7 +20,7 @@ type routes struct {
 	version, nodes, deployments string
 }
 
-// readPolicy guards the reviewed origin and the three exact Run 2 routes.
+// readPolicy guards the configured origin and the three exact Run 2 routes.
 // It runs outside the credential wrappers.
 type readPolicy struct {
 	origin   url.URL
