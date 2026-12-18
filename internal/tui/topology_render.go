@@ -19,7 +19,7 @@ import (
 // tagged "sim" here because Run 7A plays fixtures — there is no real connectivity.
 
 type topoTheme struct {
-	dark, mono bool
+	dark, mono, live bool
 }
 
 // topoLayout holds the adaptive card geometry for the current terminal width.
@@ -30,7 +30,11 @@ type topoLayout struct {
 func (l topoLayout) colTotal() int { return l.box + 2 } // + border
 
 func (m *Model) topoTheme() topoTheme {
-	return topoTheme{dark: m.dark, mono: m.topo != nil && m.topo.mono}
+	return topoTheme{
+		dark: m.dark,
+		mono: m.topo != nil && m.topo.mono,
+		live: m.topo != nil && m.topo.isLive,
+	}
 }
 
 // topoLayoutFor sizes cards to the terminal: ~3 columns on wide terminals, 2 on
@@ -210,7 +214,19 @@ func (m *Model) watchBadge(c topology.ClusterView, t topoTheme) string {
 	default:
 		role = "muted"
 	}
-	s := t.style("muted").Render("sim·") + t.style(role).Render(strings.ToLower(string(c.Watch)))
+	prefix := "sim·"
+	if t.live {
+		prefix = ""
+	}
+	s := t.style("muted").Render(prefix) + t.style(role).Render(strings.ToLower(string(c.Watch)))
+	if t.live {
+		switch c.Sync {
+		case topology.SyncSyncing:
+			s += t.style("progressing").Render(" · syncing")
+		case topology.SyncPartial:
+			s += t.style("pending").Render(" · partial")
+		}
+	}
 	switch c.Metrics {
 	case topology.FeedStale:
 		s += t.style("muted").Render(" · metrics stale")
@@ -218,6 +234,23 @@ func (m *Model) watchBadge(c topology.ClusterView, t topoTheme) string {
 		s += t.style("muted").Render(" · metrics n/a")
 	}
 	return s
+}
+
+// renderLive draws the fleet view from a live topology.Source, with a LIVE tag
+// (distinct from the FIXTURE PLAYBACK banner) and per-cluster sync state.
+func (m *Model) renderLive() []string {
+	t := m.topoTheme()
+	L := m.topoLayoutFor()
+	snap := m.topo.snap
+	tag := lipgloss.NewStyle().Bold(true).Padding(0, 1).
+		Foreground(t.pick("#eafff2", "#06220f")).
+		Background(t.pick("#047857", "#54d08a")).
+		Render("LIVE")
+	info := t.style("muted").Render(fmt.Sprintf("  read-only observation  ·  %d clusters  ·  observed %s",
+		len(snap.Clusters), snap.Observed.Format("15:04:05")))
+	out := []string{tag + info, ""}
+	out = append(out, m.renderFleet(snap, t, L)...)
+	return out
 }
 
 func (m *Model) nodeCard(n topology.Node, t topoTheme, L topoLayout, tag string) string {

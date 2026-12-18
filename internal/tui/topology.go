@@ -19,6 +19,13 @@ type topologyState struct {
 	snap      topology.Snapshot
 	playing   bool
 	mono      bool
+
+	// Live mode (Gate B): isLive true drives the screen from a topology.Source
+	// instead of fixtures. live == nil marks the Gate-B gate (live access not
+	// enabled in this build); gatedNote carries the explanation.
+	isLive    bool
+	live      topology.Source
+	gatedNote string
 }
 
 // enterTopology opens the topology screen on the first fixture scenario.
@@ -33,9 +40,28 @@ func (m *Model) enterTopology() tea.Cmd {
 	return nil
 }
 
+// enterLiveTopology opens the topology screen on a live topology.Source. A nil
+// source marks the Gate-B gate: the screen shows that read-only live cluster
+// access is not enabled in this (Gate A) build — it never contacts a cluster.
+func (m *Model) enterLiveTopology(src topology.Source) tea.Cmd {
+	m.topo = &topologyState{isLive: true, live: src, playing: true}
+	if src != nil {
+		m.topo.snap = src.Snapshot()
+	} else {
+		m.topo.gatedNote = "Live topology requires Gate B approval — read-only live cluster access is not enabled in this build."
+	}
+	m.screen, m.scroll = topologyScreen, 0
+	return nil
+}
+
 func (m *Model) exitTopology() {
 	if m.topo != nil {
-		m.topo.source.Stop()
+		switch {
+		case m.topo.isLive && m.topo.live != nil:
+			m.topo.live.Stop()
+		case !m.topo.isLive && m.topo.source != nil:
+			m.topo.source.Stop()
+		}
 		m.topo = nil
 	}
 	m.screen, m.scroll = dashboard, 0
@@ -57,6 +83,12 @@ func (t *topologyState) load(i int) {
 // advance steps one frame, looping back to the start at the end so the scenario
 // visibly animates.
 func (t *topologyState) advance() {
+	if t.isLive {
+		if t.live != nil {
+			t.snap = t.live.Snapshot()
+		}
+		return
+	}
 	if t.source == nil {
 		return
 	}
@@ -85,11 +117,15 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		m.topo.playing = false
 		m.topo.advance()
 	case "]", "n":
-		m.topo.load(m.topo.index + 1)
-		m.scroll = 0
+		if !m.topo.isLive {
+			m.topo.load(m.topo.index + 1)
+			m.scroll = 0
+		}
 	case "[", "p":
-		m.topo.load(m.topo.index - 1)
-		m.scroll = 0
+		if !m.topo.isLive {
+			m.topo.load(m.topo.index - 1)
+			m.scroll = 0
+		}
 	case "up", "k":
 		m.scroll = max(0, m.scroll-1)
 	case "down", "j":
@@ -104,16 +140,41 @@ func (m *Model) topologyLines() []string {
 	if m.topo == nil {
 		return []string{"No topology source."}
 	}
-	sc := m.topo.scenario()
 	var lines []string
-	if m.width < 64 {
-		lines = m.topoPlain(sc) // monochrome-safe fallback on narrow terminals
-	} else {
-		lines = m.renderTopology(sc)
+	switch {
+	case m.topo.isLive && m.topo.live == nil:
+		lines = []string{
+			m.focusTitle("LIVE TOPOLOGY"), "",
+			m.muted(m.topo.gatedNote),
+			m.muted("Gate A is offline-qualified; Gate B enables read-only live observation."),
+		}
+	case m.topo.isLive:
+		if m.width < 64 {
+			lines = m.topoPlainLive()
+		} else {
+			lines = m.renderLive()
+		}
+	default:
+		sc := m.topo.scenario()
+		if m.width < 64 {
+			lines = m.topoPlain(sc) // monochrome-safe fallback on narrow terminals
+		} else {
+			lines = m.renderTopology(sc)
+		}
 	}
 	avail := max(1, m.panelHeight())
 	start := min(m.scroll, max(0, len(lines)-avail))
 	return lines[start:min(len(lines), start+avail)]
+}
+
+// topoPlainLive is the narrow-terminal fallback for live mode.
+func (m *Model) topoPlainLive() []string {
+	head := []string{
+		m.focusTitle("LIVE TOPOLOGY"),
+		m.muted("read-only live observation · observed " + m.topo.snap.Observed.Format("15:04:05")),
+		"",
+	}
+	return append(head, topology.Render(m.topo.snap, m.width, 0)...)
 }
 
 // topoPlain is the plain line fallback (narrow terminals), reusing the

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openkubes/ok-fleet/internal/app"
+	"github.com/openkubes/ok-fleet/internal/topology"
 )
 
 func scenarioIndex(m *Model, name string) int {
@@ -92,5 +93,37 @@ func TestTopologyPaletteCommand(t *testing.T) {
 	}
 	if m.screen != topologyScreen {
 		t.Fatal(":topology did not open the topology screen")
+	}
+}
+
+func TestTopologyLiveModeRendersFromSource(t *testing.T) {
+	m := &Model{width: 120, height: 30, dark: true}
+	src := topology.NewFixtureSource(topology.TwoClusterBaseline())
+	m.enterLiveTopology(src)
+	if m.screen != topologyScreen || !m.topo.isLive {
+		t.Fatal("did not enter live mode")
+	}
+	out := strings.Join(m.topologyLines(), "\n")
+	if !strings.Contains(out, "LIVE") || strings.Contains(out, "FIXTURE PLAYBACK") {
+		t.Fatalf("expected LIVE banner, not fixture\n%s", out)
+	}
+	if !strings.Contains(out, "ok-infra") {
+		t.Fatalf("live render missing cluster\n%s", out)
+	}
+	// Scenario-switch keys are inert in live mode (no scenarios, no panic).
+	m.topologyKey("]")
+	m.topologyKey("[")
+	m.topologyKey("esc")
+	if m.screen != dashboard || m.topo != nil {
+		t.Fatal("esc did not exit live mode")
+	}
+}
+
+func TestTopologyLiveGatedShowsGateBNotice(t *testing.T) {
+	m := &Model{width: 100, height: 28, dark: true}
+	m.enterLiveTopology(nil)
+	out := strings.Join(m.topologyLines(), "\n")
+	if !strings.Contains(out, "Gate B") {
+		t.Fatalf("gated live should mention Gate B\n%s", out)
 	}
 }
