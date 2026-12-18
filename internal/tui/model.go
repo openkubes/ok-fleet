@@ -152,8 +152,7 @@ func (m *Model) Close() {
 	m.closeNamespacePicker()
 	m.leaveResources()
 	if m.topo != nil {
-		m.topo.source.Stop()
-		m.topo = nil
+		m.exitTopology() // stops the live or fixture source, whichever is active
 	}
 }
 
