@@ -1,0 +1,6 @@
+PASS tarball-rootless-install
+PASS rootless-bindir-install
+PASS deb-uninstall
+PASS deb-install+smoke
+PASS deb-upgrade-reinstall
+PASS deb-uninstall

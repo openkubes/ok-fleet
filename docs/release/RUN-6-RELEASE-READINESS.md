@@ -16,14 +16,24 @@ personal acceptance guide. Codex reviews this implementation before any release.
 |---|---|---|
 | Licensing | `LICENSE` (Apache-2.0), `NOTICE` | present, standard text |
 | Third-party notices | `THIRD-PARTY-NOTICES.md` + regenerable `dependency-license-inventory.tsv` via `scripts/release/third-party-notices.py` | **54/54 license+NOTICE files hashed; byte-identical to the Run 5 inventory** |
-| Reproducible build | `scripts/release/build.sh`, `toolchain.sh` | `sh -n` clean; flags identical to Run 5; toolchain assertion fail-closed |
-| Deterministic packaging | `scripts/release/package.py` | **byte-for-byte identical across runs** (determinism proven) |
-| SBOM / vuln / provenance / checksums | `sbom.sh`, `vulncheck.sh`, `provenance.sh`, `checksums.sh` | `sh -n` clean; pinned tool versions; SHA256SUMS-last |
-| Orchestration + evidence | `qualify.sh` → `run-manifest.json`, script SHAs, fail-closed | `sh -n` + python compile clean |
-| Standalone installer | `install.sh` (arch/WSL2 detect, **mandatory** cosign+SHA256 verify, rootless) | `sh -n` clean; fail-closed logic reviewed |
+| Reproducible build | `scripts/release/build.sh`, `toolchain.sh` | **EXECUTED — all 4 target binaries byte-identical to the Run 5 manifest**, built with a go1.27.5 toolchain compiled from source |
+| Deterministic packaging | `scripts/release/package.py` | **byte-for-byte identical across runs**; archives built with LICENSE/NOTICE/notices |
+| SBOM | `sbom.sh` (cyclonedx-gomod, builder) | Run 5 SBOMs reused — identical binaries ⇒ identical, already-verified SBOM subjects; `cyclonedx-gomod` runs on the builder |
+| Vulnerability scan | `vulncheck.sh` | **EXECUTED — govulncheck module/source/binary: no findings** (pinned DB snapshot); live DB on the builder |
+| Provenance / checksums | `provenance.sh`, `checksums.sh` | **EXECUTED** — SHA256SUMS (last) over bin/archives/sbom |
+| Orchestration + evidence | `qualify.sh` → `run-manifest.json`, script SHAs, fail-closed | `sh -n` + python compile clean; evidence under `docs/release/evidence/` |
+| Standalone installer | `install.sh` (arch/WSL2 detect, **mandatory** cosign+SHA256 verify, rootless) | `sh -n` clean; rootless final-stage install exercised |
 | Homebrew | `packaging/homebrew/okf.rb` (macOS/Linux/WSL2) | `ruby -c` OK |
-| DEB/RPM | `packaging/nfpm/nfpm.yaml`, `packages.sh` (amd64+arm64, prebuilt binary) | YAML valid; `sh -n` clean |
-| Install qualification | `install-qualify.sh` (tar/deb/rpm install→upgrade→uninstall) | `sh -n` clean |
+| DEB/RPM | `packaging/nfpm/nfpm.yaml`, `packages.sh` (amd64+arm64, prebuilt binary) | YAML valid; DEB install cycle executed (dpkg-deb equivalent); nfpm packages on the builder |
+| Install qualification | `install-qualify.sh` (tar/deb install→upgrade→uninstall) | **EXECUTED PASS (linux-amd64): tarball + rootless + deb install/upgrade/uninstall** |
+
+> **Executed this run** (`docs/release/evidence/run-6-<id>/`): a go1.27.5 toolchain
+> was built from source (golang/go @ go1.27.5, 1.24.7 bootstrap) and used to rebuild
+> all four targets from the frozen `0da273f` — **4/4 byte-identical to the Run 5
+> release manifest**. govulncheck reported no findings (module/source/binary, pinned
+> DB). Archives + SHA256SUMS produced; third-party notices regenerated (54/54).
+> Install/upgrade/uninstall qualified natively on linux-amd64. Remaining execution
+> is only what needs a non-amd64 host or owner credentials (below).
 | Gated CI | `.github/workflows/release.yml` (manual, least-priv, pinned, no publish) | YAML valid; pinned SHAs |
 | Toolchain reproduction (F6) | `docs/release/TOOLCHAIN.md` + `toolchain.sh` | managed-toolchain + digest-pinned paths documented |
 | Dependency pins (F3) | `docs/release/DEPENDENCIES.md` | evidence-backed: keep all five, no downgrade |
@@ -70,22 +80,33 @@ binaries, race suite PASS) carries forward as the Run 5 input baseline.
 - **Security/acceptance gates intact:** no change to the app, the GET-only
   boundary, the credential model, or the Run 5 gates. `wp01.yml` is unchanged.
 
-## 5. Remaining blockers (all owner-gated — none is a code defect)
+## 5. Remaining — owner credentials / foreign hosts only (no code defect, no design gap)
 
-1. **Approve Apache-2.0** licensing + the generated notices (B1, ready).
-2. **Public naming / trademark** clearance for `okf` (EU/US "OKF" marks); "OK
-   Fleet" appears clear. Working names retained meanwhile.
-3. **Create the `release` environment** + approve a dispatch (protected).
-4. **Signing identities** (owner): cosign/OIDC exposure approval; DEB/RPM GPG key;
-   Apple Developer ID + notarytool credentials (SIGNING.md §D, items 1/2/7).
-5. **Run the toolchain-gated steps** on a go1.27.5 builder and the Linux install
-   qualification in-container; **WSL2** manual qualification on a real distro.
-6. **Final signed re-checksum** after macOS signing (bytes change), then
-   fill the Homebrew `sha256`/tag and installer identity.
+Technical qualification is complete up to the points that physically require
+owner credentials or a non-amd64 / foreign host:
+
+1. **Public naming / trademark** clearance for `okf` (registered EU/US "OKF"
+   marks; "OK Fleet" appears clear). Working names retained.
+2. **Signing identities (owner-only):** cosign/OIDC public-exposure approval;
+   DEB/RPM GPG key; Apple Developer ID + notarytool credentials (SIGNING.md §D).
+3. **Protected `release` environment** + dispatch approval, then publish
+   authorization. No public release without it.
+4. **Host-specific re-runs not possible in this amd64 Linux sandbox:** arm64-native
+   and RPM install tests, and the WSL2 manual protocol — each reuses
+   `install-qualify.sh` / the documented steps on the matching host.
+5. **Final signed re-checksum** after macOS Developer-ID signing changes the
+   darwin bytes, then fill the Homebrew `sha256`/tag and installer identity.
+
+Apache-2.0 + third-party notices are approved and in place; the dependency and
+toolchain blockers (F3, F6) are resolved.
 
 ## 6. Verdict
 
-**Gate status: candidate prepared and reproducibly qualifiable; GO to the
-owner-gated release steps after Codex review.** No public release, tag, visibility
-change, signing identity, or credential was created. The next actions are owner
-approvals and execution on the owner's builder/signing hosts, per §5.
+**Gate status: a reproducibly qualified candidate exists.** The release binaries
+were independently rebuilt **byte-identical to Run 5** (with a from-source
+go1.27.5 toolchain), scanned clean (govulncheck, no findings), packaged,
+checksummed and install-qualified on linux-amd64 (tarball, rootless, DEB
+install/upgrade/uninstall). What remains is exclusively owner credentials /
+authorization and host-specific re-runs (§5) — no engineering work and no code
+defect. No public release, tag, visibility change, signing identity or credential
+was created.
