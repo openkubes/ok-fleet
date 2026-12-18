@@ -378,6 +378,9 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 	case "e":
 		return m.beginOperation(clusterEvents, false)
 	case "x":
+		if ns := m.selectedNamespaceForPods(); ns != "" {
+			m.namespaceByTarget[m.activeID()] = ns
+		}
 		return m.openResource(resource.Collection{Kind: resource.Pods})
 	case "c", "/":
 		m.screen = explorer

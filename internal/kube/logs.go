@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -78,14 +79,16 @@ func StreamLogs(ctx context.Context, material fleet.Material, key resource.Key, 
 	if err != nil {
 		return errors.New("invalid log request")
 	}
-	req.Header.Set("Accept", "text/plain")
+	// The API server negotiates a Kubernetes media type before it streams the
+	// plain-text log body. Use the same Accept value as the default client-go request.
+	req.Header.Set("Accept", "application/json, */*")
 	resp, err := client.Do(req)
 	if err != nil {
 		return errors.New(string(transportState(ctx, err)))
 	}
 	defer resp.Body.Close()
 	if state := responseState(resp.StatusCode); state != Responded {
-		return errors.New(string(state))
+		return fmt.Errorf("Pod logs: %s (HTTP %d)", state, resp.StatusCode)
 	}
 	reader := bufio.NewReaderSize(resp.Body, maxLogLine)
 	for {

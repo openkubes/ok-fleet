@@ -455,8 +455,11 @@ func (m *Model) nodeCapacity(o resource.Object) []string {
 
 func (m *Model) resourceActions() []string {
 	b := m.browser
+	var actions []string
+	if m.selectedNamespaceForPods() != "" {
+		actions = append(actions, "x Pods in namespace")
+	}
 	if b.inside {
-		var actions []string
 		o := b.details.Object
 		switch {
 		case b.loading:
@@ -472,7 +475,7 @@ func (m *Model) resourceActions() []string {
 		}
 		return append(actions, "↑ ↓ Scroll", "r Refresh")
 	}
-	actions := []string{"Enter Details", "/ Filter", "s Sort"}
+	actions = append(actions, "Enter Details", "/ Filter", "s Sort")
 	if len(m.quickChoices()) != 0 {
 		actions = append(actions, "p Quick")
 	}

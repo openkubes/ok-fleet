@@ -149,6 +149,15 @@ func (m *Model) updateNamespaceInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+func (m *Model) selectedNamespaceForPods() string {
+	collection, key, ok := m.selectedObject()
+	if !ok || collection.Kind != resource.Namespaces || m.sidebarFocused() ||
+		len(validation.IsDNS1123Label(key.Name)) != 0 {
+		return ""
+	}
+	return key.Name
+}
+
 func (m *Model) selectedScope() resource.Scope {
 	if ns, ok := m.namespaceByTarget[m.activeID()]; ok {
 		return resource.Scope{Namespace: ns}

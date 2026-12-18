@@ -275,6 +275,13 @@ class Version(BaseHTTPRequestHandler):
                                                       else ("ops", "kube-system", "analytics"))])
         elif route == "api/v1/namespaces/empty-home/pods?limit=250":
             data = listing("Pod", [])
+        elif route == "api/v1/namespaces/cert-manager":
+            data = {"kind": "Namespace", "apiVersion": "v1",
+                    "metadata": {"uid": "ns-cert-manager", "name": "cert-manager"},
+                    "status": {"phase": "Active"}}
+        elif route == "api/v1/namespaces/cert-manager/pods?limit=250":
+            data = listing("Pod", [pod_object("cert-manager-controller", "Running", "100m", "500m", started,
+                                            "cert-manager")])
         elif route == "apis/apps/v1/deployments?limit=250":
             if target == "partial":
                 self.send_error(403)
@@ -330,6 +337,9 @@ class Version(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
         elif route.startswith("api/v1/namespaces/ops/pods/worker/log?"):
+            if self.headers.get("Accept") != "application/json, */*":
+                self.send_error(406)
+                return
             options = parse_qs(urlparse(self.path).query)
             if options.get("container") != ["worker"] or options.get("tailLines") != ["42"]:
                 self.send_error(400)
@@ -668,6 +678,17 @@ def capture(args, home, api):
     terminal = Terminal(args.binary, ["--kubeconfig", str(scoped)], home, 128, 40)
     try:
         terminal.wait("Resource explorer", "ns empty-home", "Empty")
+        go(terminal, "browse namespaces")
+        terminal.wait("cluster-wide · Namespaces", "cert-manager", "x Pods in namespace")
+        terminal.send(b"\r")
+        terminal.wait("DETAILS  ·  cert-manager", "x Pods in namespace")
+        terminal.send(b"x")
+        terminal.wait("ns cert-manager · Pods", "cert-manager-controller")
+        terminal.capture(args.output, "46-pods-from-namespace-details", args.font)
+        go(terminal, "browse namespaces")
+        terminal.wait("cluster-wide · Namespaces", "empty-home", "x Pods in namespace")
+        terminal.send(down + b"x")
+        terminal.wait("ns empty-home · Pods", "Empty")
         go(terminal, "deploy")
         terminal.wait("Deployments", "ns empty-home", "Empty")
         terminal.send(b"o")
@@ -704,6 +725,7 @@ def capture(args, home, api):
     assert sum(path == "/scope/apis/apps/v1/deployments?limit=250" for _, path, _ in scope_requests) >= 2, scope_requests
     assert any(path == "/scope/apis/apps/v1/namespaces/empty-home/deployments?limit=250" for _, path, _ in scope_requests)
     assert any(path == "/scope/apis/apps/v1/namespaces/cert-manager/deployments?limit=250" for _, path, _ in scope_requests)
+    assert any(path == "/scope/api/v1/namespaces/cert-manager/pods?limit=250" for _, path, _ in scope_requests)
     source_checks["namespace-independent-health"] = scope_requests
 
     assert inventory(home) == before, "the terminal session changed its fixture inputs"

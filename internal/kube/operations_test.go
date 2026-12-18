@@ -30,6 +30,13 @@ func TestLogStreamBoundsOptionsAndCancellation(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		// The API server negotiates a Kubernetes response type before streaming
+		// the log body, whose actual Content-Type is text/plain.
+		if r.Header.Get("Accept") != "application/json, */*" {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintln(w, strings.Repeat("x", maxLogLine*3))
 		fmt.Fprintln(w, "a subsequent line")
 		w.(http.Flusher).Flush()
@@ -54,6 +61,23 @@ func TestLogStreamBoundsOptionsAndCancellation(t *testing.T) {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("stream still open")
+	}
+}
+
+func TestPodLogErrorsShowHTTPStatusWithoutServerContent(t *testing.T) {
+	const remoteMessage = "\x1b]0;fixture-title-injection\a"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, remoteMessage)
+	}))
+	defer server.Close()
+	err := StreamLogs(t.Context(), operationMaterial(server), resource.Key{UID: "uid", Namespace: "ops", Name: "worker"},
+		LogOptions{Container: "main", Tail: 10}, func(line string) bool {
+			t.Errorf("HTTP error body reached the log renderer: %q", line)
+			return false
+		})
+	if err == nil || err.Error() != "Pod logs: Unexpected response (HTTP 400)" {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -103,7 +127,7 @@ func TestOperationsReadPolicyAndAuthorization(t *testing.T) {
 		t.Fatalf("expected RBAC denial: %+v", got)
 	}
 	err = StreamLogs(t.Context(), material, resource.Key{UID: "pod-1", Namespace: "ops", Name: "worker"}, LogOptions{Container: "main", Tail: 10, Previous: true}, func(string) bool { return true })
-	if err == nil || err.Error() != string(Redirect) || rejected.Load() != 0 {
+	if err == nil || err.Error() != "Pod logs: Redirect rejected (HTTP 307)" || rejected.Load() != 0 {
 		t.Fatalf("redirect behavior: %v, %d", err, rejected.Load())
 	}
 	guard := readPolicy{origin: c.endpoint, explorer: true, logsOnly: false, next: roundTripFunc(func(*http.Request) (*http.Response, error) {
