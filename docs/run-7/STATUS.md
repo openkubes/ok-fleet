@@ -54,12 +54,41 @@ Retained evidence (GitHub Actions, go1.27.5):
 Build `ok2`, run `:topology`, step the six scenarios against the matrix in
 `01-PERSONAL-ACCEPTANCE.md`. Per owner directive, autonomous work stops here.
 
-## Run 7B (owner-gated / later)
-- `LiveSource` (bounded client-go list+watch) — **design only**; `ADR-002`
-  (`02-ADR-002-LIVESOURCE-WATCHES.md`) is now **prepared for the three-way
-  architecture review**. No `LiveSource` code, no read-policy change and no
-  cluster I/O before the ADR is Accepted and a separate owner GO. `watch=true`
-  remains denied in the read policy.
+## Run 7B — Gate A (offline implementation) IN PROGRESS
+
+ADR-002 Accepted (three-way review complete). Gate A (offline implementation)
+GO given; Gate B (live cluster access) still pending a separate owner approval.
+All work offline and read-only; no cluster I/O. CI-qualified on each push.
+
+Architecture note: the kube layer is already a hand-rolled, byte-capped,
+policy-guarded GET client (no clientset/informer/reflector), so the LiveSource
+is a hand-driven bounded list+watch loop — WatchList (`sendInitialEvents`) is
+never engaged and is additionally denied at the policy layer. This is consistent
+with ADR-002 G3 and the byte-limit-before-decode requirement.
+
+Done (CI-qualified):
+- **Step 1-2** — compatibility spike + fail-closed watch policy extension
+  (`internal/kube/watch_policy.go`, `watch.go`, `watch_test.go`): bounded
+  LIST/WATCH on the exact collection allowlist, Events list-only, WatchList and
+  Events-watch denied; byte caps (LIST page, watch connection, per-object);
+  fake-apiserver tests (pagination/first-page RV, bookmark RV, 410→Expired,
+  oversized drop).
+- **Step 3 (core)** — `internal/topology/live.go`, `live_map.go`: per-cluster
+  bounded list→watch→relist-**Replace** engine over the WatchClient; reconnect
+  states (403→Restricted, 401/offline→Disconnected, else Reconnecting), capped
+  jittered backoff, per-resource panic isolation, object budgets →
+  `SyncPartial`, deterministic no-leak `Stop`; nodes+pods decode/compose to a
+  `ClusterView` (metrics Absent offline); additive `SyncState` on ClusterView.
+
+Remaining in Gate A:
+- Step 3 (full) — deployments/replicasets/services/endpointslices mapping
+  (workload revisions + observed active-backend correlation) with G6
+  conclusion-suppression on partial/restricted/unsynced facets.
+- Step 4 — wire LiveSource into the topology TUI as a selectable Source.
+- Step 5 — full security/functional/regression/budget/reconnect/lifecycle sweep.
+- Step 6 — fresh macOS arm64 ok2-preview with checksum + provenance.
+- Then stop at Gate B with evidence + a read-only live acceptance plan for
+  `ok-ai` and `ok-iot`.
 - Optional Argo Rollouts / rollout-CRD adapter (follow-up ticket per KISS).
 - Folding `:topology` into the product README.
 - Jira: not modified — can file the Run 7 story + subtasks under OK-259 on request.
