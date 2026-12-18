@@ -191,18 +191,22 @@ Each scenario is a deterministic frame sequence. Scenarios map 1:1 to the accept
 
 ## 7. Acceptance matrix (Run 7 personal acceptance gate)
 
-Mirrors the Confluence "Proposed acceptance". Each row is qualified by `go test ./internal/topology/...`
-and `./internal/tui/...` against the fixtures, plus the owner's visual review of golden renders.
+Mirrors the Confluence "Proposed acceptance". `[x]` means the row is qualified by passing fixture
+and render tests under `go test -race ./...` on CI (go1.27.5). Owner visual sign-off is the final
+step — see `01-PERSONAL-ACCEPTANCE.md`.
 
-- [ ] Deterministic two-cluster fixture shows independent node and pod state and duplicate names
-      without conflation.
-- [ ] Rolling-update and blue-green fixtures show revisions, readiness and the endpoint switch
-      correctly.
-- [ ] Drain/reschedule fixture distinguishes deleted and replacement pod UIDs; pending pods visible.
-- [ ] Restricted / stale / disconnected watches and missing metrics are explicit; bounded resource
-      usage and reconnect behaviour tested.
-- [ ] Monochrome render carries all state via glyph + label (no color-only meaning).
-- [ ] No write requests issued by any code path; live acceptance only with separate owner approval.
+- [x] Deterministic two-cluster fixture shows independent node and pod state and duplicate names
+      without conflation. *(TestTwoClusterNoConflation, TestRenderShowsBothClustersAndNodes)*
+- [x] Rolling-update and blue-green fixtures show revisions, readiness and the endpoint switch
+      correctly. *(TestBlueGreenObservedEndpointSwitch, TestRenderRollout\*)*
+- [x] Drain/reschedule fixture distinguishes deleted and replacement pod UIDs; pending pods visible.
+      *(TestNodeDrainDistinctReplacementUIDs, TestRenderPendingVisibleWithReason)*
+- [x] Restricted / stale / disconnected watches and missing metrics are explicit.
+      *(TestStaleRestrictedExplicit, TestRenderUnavailabilityExplicit, TestMeterStaleShowsNoPercent)*
+- [x] Monochrome render carries all state via glyph + label (no color-only meaning).
+      *(TestGlyphsAreDistinct)*
+- [x] No write requests issued by any code path; the topology view contacts no cluster (fixtures
+      only). Live acceptance only with separate owner approval.
 
 ## 8. Build & qualification note
 

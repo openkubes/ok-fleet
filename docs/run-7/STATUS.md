@@ -1,39 +1,46 @@
-# Run 7 — status (autonomous increment)
+# Run 7 — status
 
-Branch `run-7/live-topology` (worktree off Run 6 baseline `b1b43bb`). Run 6 frozen and untouched.
+Branch `run-7/live-topology` (worktree off Run 6 baseline `b1b43bb`). Run 6 frozen
+and untouched. **CI qualification green** on every push: "OK Fleet fixture
+verification" runs `scripts/verify.sh` (gofmt, `go mod verify`, `go vet`,
+`go test -race ./...`, build) on ubuntu-24.04 + macos-15 under the pinned go1.27.5.
 
-## Done
-- **UX prototypes** — interactive terminal mockups for all six screens (fleet topology, cluster
-  drill-in, blue-green, rolling update, node drain, event timeline), with a monochrome toggle and
-  integrity callouts. Delivered as a Claude artifact for review (link in chat).
-- **Design (ADR-first)** — `docs/run-7/00-LIVE-TOPOLOGY-DESIGN.md`: scope, integrity guarantees,
-  reuse map, observation model, `Source` contract, security posture (no read-policy change this
-  run), fixture catalog, acceptance matrix, open questions for three-way review.
-- **Observation model + fixtures** — `internal/topology/`:
-  - `model.go` — read-only data model (no client-go / Bubble Tea leakage).
-  - `source.go` — `Source` interface + deterministic `FixtureSource` (no I/O).
-  - `fixtures.go` — six scenarios mapped 1:1 to the acceptance matrix.
-  - `fixtures_test.go` — asserts no conflation, observed endpoint switch, surge counted once,
-    distinct replacement UIDs on drain, explicit stale/restricted/disconnected.
-  - gofmt-clean; **not yet compiled/tested here** (see below).
+## Done (implemented and CI-qualified)
+- **UX prototypes** — interactive terminal mockups for all six screens, with a
+  monochrome toggle and integrity callouts (Claude artifact; link in chat).
+- **Design (ADR-first)** — `00-LIVE-TOPOLOGY-DESIGN.md`: scope, integrity
+  guarantees, reuse map, observation model, `Source` contract, security posture,
+  fixture catalog, acceptance matrix, open questions.
+- **Observation model + fixtures** — `internal/topology/{model,source,fixtures}.go`:
+  read-only data model, `Source` interface, deterministic `FixtureSource`, six
+  scenarios mapped 1:1 to the acceptance matrix. Tests assert the integrity
+  guarantees (no conflation, observed endpoint switch, surge-counted-once,
+  distinct replacement UIDs on drain, explicit unavailability).
+- **Renderers** — `internal/topology/render.go`: fleet topology, event timeline
+  and rollout (revision ladder + observed Service endpoint switch, active/previous
+  backend, "traffic share not inferred"). Monochrome-safe by construction;
+  property tests.
+- **TUI screen** — `internal/tui/topology.go` (+ minimal wiring): `:topology`
+  command, animated playback, scenario switching, scroll/exit; driven by the
+  read-only `Source`. TUI tests cover enter/switch/advance/exit and the palette.
+- **CI loop** — `wp01.yml` extended to `run-7/**`; qualification runs on GitHub
+  Actions under go1.27.5 (this is the build/qualify path, since the dev sandbox
+  cannot provision go≥1.26).
+- **Personal-acceptance guide** — `01-PERSONAL-ACCEPTANCE.md`.
 
-## Blocked (owner-side)
-- This sandbox cannot provision Go ≥ 1.26 (`charm.land/bubbletea/v2` needs it; `go.mod` pins
-  1.27.5), because the toolchain host is blocked by egress policy. So `go build` / `go test`
-  qualification must run on the go1.27.5 builder:
-  ```sh
-  git switch run-7/live-topology
-  go build ./...
-  go test ./internal/topology/...
-  ```
+## Reached: Run 7 personal acceptance gate
+Build `ok2`, run `:topology`, step the six scenarios against the matrix in
+`01-PERSONAL-ACCEPTANCE.md`. Per owner directive, autonomous work stops here.
 
-## Next (not started)
-- Pure line renderer `Render(Snapshot, viewport, mono) []string` + golden tests against fixtures.
-- Bubble Tea topology view wired into `internal/tui` (palette, focus, `:topology` command) and a
-  footer/keymap entry.
-- `LiveSource` (bounded client-go list+watch) — **design only**; requires a read-policy extension
-  under ADR-Platform-000 and separate owner approval before any cluster I/O.
+## Not in this run (owner-gated / later)
+- `LiveSource` (bounded client-go list+watch) — **design only**; needs a
+  read-policy extension under ADR-Platform-000 and separate owner approval before
+  any cluster I/O. `watch=true` remains denied in the read policy.
+- Optional Argo Rollouts / rollout-CRD adapter (follow-up ticket per KISS).
+- Folding `:topology` into the product README.
+- Jira: not modified — can file the Run 7 story + subtasks under OK-259 on request.
 
 ## Gates respected
-No merge, no push, no signing, no publication, no live cluster access. Jira not modified
-(can file the Run 7 story + subtasks under OK-259 on request).
+No merge to main, no signing, no publication, no live cluster access. Branch
+pushed for review only. Run 6 release/packaging/signing/`go.mod` verifiably
+untouched.
