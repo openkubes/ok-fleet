@@ -128,6 +128,8 @@ func (m *Model) title(width int) string {
 		title = "Help"
 	case operationScreen:
 		title = m.operationTitle()
+	case topologyScreen:
+		title = "Live topology"
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
@@ -144,6 +146,8 @@ func (m *Model) View() tea.View {
 		lines = append(lines, m.namespaceLines()...)
 	} else if m.screen == operationScreen {
 		lines = append(lines, m.operationLines()...)
+	} else if m.screen == topologyScreen {
+		lines = append(lines, m.topologyLines()...)
 	} else {
 		panel := m.panelLines()
 		start := min(m.scroll, max(0, len(panel)-m.panelHeight()))
@@ -305,6 +309,8 @@ func (m *Model) footer() string {
 		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
 	case operationScreen:
 		return m.operationFooter()
+	case topologyScreen:
+		return "Space Play/Pause   ] [ Scenario   → Step   ↑ ↓ Scroll   Esc Back   q Quit"
 	case configuration:
 		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:

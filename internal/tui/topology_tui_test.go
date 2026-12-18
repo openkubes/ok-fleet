@@ -1,0 +1,90 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/openkubes/ok-fleet/internal/app"
+)
+
+func scenarioIndex(m *Model, name string) int {
+	for i, s := range m.topo.scenarios {
+		if s.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestTopologyScreenWiring(t *testing.T) {
+	m := &Model{width: 120, height: 30, dark: true}
+	if cmd := m.enterTopology(); cmd != nil {
+		t.Fatal("enterTopology should not return a command")
+	}
+	if m.screen != topologyScreen || m.topo == nil {
+		t.Fatal("enterTopology did not open the topology screen")
+	}
+	if len(m.topo.scenarios) != 6 {
+		t.Fatalf("want 6 fixture scenarios, got %d", len(m.topo.scenarios))
+	}
+
+	out := strings.Join(m.topologyLines(), "\n")
+	for _, want := range []string{"LIVE TOPOLOGY", "ok-infra", "observed evidence only"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("topology render missing %q\n%s", want, out)
+		}
+	}
+
+	// ] switches scenario.
+	start := m.topo.index
+	m.topologyKey("]")
+	if m.topo.index == start {
+		t.Fatal("] did not switch scenario")
+	}
+
+	// blue-green advances the observed endpoint switch.
+	bg := scenarioIndex(m, "blue-green")
+	if bg < 0 {
+		t.Fatal("blue-green scenario missing")
+	}
+	m.topo.load(bg)
+	if got := m.topo.snap.Clusters[0].Services[0].ActiveRev; got != "r12" {
+		t.Fatalf("blue-green frame 0 active rev = %q, want r12", got)
+	}
+	m.topo.advance()
+	if got := m.topo.snap.Clusters[0].Services[0].ActiveRev; got != "r13" {
+		t.Fatalf("after advance active rev = %q, want r13", got)
+	}
+
+	// Stepping past the last frame loops back to the start.
+	last := m.topo.scenario()
+	for i := 0; i < len(last.Frames)+2; i++ {
+		m.topo.advance()
+	}
+	if m.topo.snap.Observed.IsZero() {
+		t.Fatal("looped snapshot should still be a valid frame")
+	}
+
+	// esc exits and tears down the source.
+	m.topologyKey("esc")
+	if m.screen != dashboard || m.topo != nil {
+		t.Fatal("esc did not exit the topology screen")
+	}
+}
+
+func TestTopologyPaletteCommand(t *testing.T) {
+	m := &Model{width: 100, height: 28, dark: true, monitor: app.NewMonitor()}
+	found := false
+	for _, c := range m.commands() {
+		if c.key == "topology" {
+			found = true
+			c.run()
+		}
+	}
+	if !found {
+		t.Fatal(":topology command not registered")
+	}
+	if m.screen != topologyScreen {
+		t.Fatal(":topology did not open the topology screen")
+	}
+}
