@@ -1,4 +1,4 @@
-OK Fleet (okf)
+OK Fleet (ok2)
 Copyright 2026 Clouds Sky GmbH
 
 This product is developed as part of the OpenKubes project
@@ -11,6 +11,6 @@ deterministically from the Go module cache by
 scripts/release/third-party-notices.py and verified against the release
 dependency license inventory (dependency-license-inventory.tsv).
 
-"OK Fleet", "okf", "OpenKubes" and the OpenKubes signet are working names of
+"OK Fleet", "ok2", "ok-fleet", "OpenKubes" and the OpenKubes signet are working names of
 Clouds Sky GmbH. Public naming and trademark clearance are owner-gated and are
 not granted by this license (see Apache License, Section 6).

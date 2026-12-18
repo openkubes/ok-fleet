@@ -10,18 +10,18 @@ set -eu
 rel_init
 REL=${1:?usage: formula.sh <release-dir> <tag> [out.rb]}
 TAG=${2:?usage: formula.sh <release-dir> <tag> [out.rb]}
-OUT=${3:-$REL/okf.rb}
+OUT=${3:-$REL/ok-fleet.rb}
 [ -f "$REL/SHA256SUMS" ] || die "no SHA256SUMS in $REL"
 
 sha() {  # sha <platform>
-    grep "archives/okf-$TAG-$1.tar.gz\$" "$REL/SHA256SUMS" | awk '{print $1}'
+    grep "archives/ok2-$TAG-$1.tar.gz\$" "$REL/SHA256SUMS" | awk '{print $1}'
 }
 da=$(sha darwin-arm64); di=$(sha darwin-amd64); la=$(sha linux-arm64); li=$(sha linux-amd64)
 for v in "$da" "$di" "$la" "$li"; do
     [ -n "$v" ] || die "missing archive digest in SHA256SUMS for tag $TAG"
 done
 
-tmpl="$REL_ROOT/packaging/homebrew/okf.rb"
+tmpl="$REL_ROOT/packaging/homebrew/ok-fleet.rb"
 sed \
   -e "s|APPROVED_TAG|$TAG|g" \
   -e "s|REPLACE_WITH_RELEASE_SHA256_darwin_arm64|$da|" \

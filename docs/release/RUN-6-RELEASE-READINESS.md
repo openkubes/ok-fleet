@@ -23,7 +23,7 @@ personal acceptance guide. Codex reviews this implementation before any release.
 | Provenance / checksums | `provenance.sh`, `checksums.sh` | **EXECUTED** — SHA256SUMS (last) over bin/archives/sbom |
 | Orchestration + evidence | `qualify.sh` → `run-manifest.json`, script SHAs, fail-closed | `sh -n` + python compile clean; evidence under `docs/release/evidence/` |
 | Standalone installer | `install.sh` (arch/WSL2 detect, **mandatory** cosign+SHA256 verify, rootless) | `sh -n` clean; rootless final-stage install exercised |
-| Homebrew | `okf.rb` + `formula.sh` generator + tap README (macOS/Linux/WSL2) | **generator EXECUTED** with the real reproduced digests; `ruby -c` OK |
+| Homebrew | `ok-fleet.rb` + `formula.sh` generator + tap README (macOS/Linux/WSL2) | **generator EXECUTED** with the real reproduced digests; `ruby -c` OK |
 | DEB/RPM | `packaging/nfpm/nfpm.yaml`, `packages.sh` (amd64+arm64, prebuilt binary) | YAML valid; DEB install cycle executed (dpkg-deb equivalent); nfpm packages on the builder |
 | Install qualification | `install-qualify.sh` (tar/deb install→upgrade→uninstall) | **EXECUTED PASS (linux-amd64): tarball + rootless + deb install/upgrade/uninstall** |
 | Signing chain | keyless cosign over `SHA256SUMS` (CI OIDC, finalized after macOS) + provenance attestation; `macos-sign.sh`, `sign.sh`, `verify.sh` | wired; keyless, no infra; final manifest signed last; owner credentials only (`OWNER-ACTIONS.md`) |
@@ -87,8 +87,10 @@ Technical qualification is complete up to the points that physically require
 owner credentials or a non-amd64 / foreign host. The exact step-by-step is in
 **`docs/release/OWNER-ACTIONS.md`**:
 
-1. **Public naming / trademark** clearance for `okf` (registered EU/US "OKF"
-   marks; "OK Fleet" appears clear). Working names retained.
+1. **Public naming / trademark** — RESOLVED by owner: the CLI command is now
+   `ok2` (the crowded `okf` binary name is retired); product/repo stay OK Fleet /
+   openkubes/ok-fleet; the distribution/package handle is `ok-fleet`. See
+   `docs/release/CLI-NAMING.md`. The new app baseline is qualified separately.
 2. **Signing identities (owner-only):** cosign/OIDC public-exposure approval;
    DEB/RPM GPG key; Apple Developer ID + notarytool credentials (SIGNING.md §D).
 3. **Protected `release` environment** + dispatch approval, then publish

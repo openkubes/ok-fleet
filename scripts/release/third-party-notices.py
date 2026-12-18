@@ -68,7 +68,7 @@ def main():
                     help="reference inventory TSV to verify against")
     ap.add_argument("--inventory-out", required=True)
     ap.add_argument("--notices-out", required=True)
-    ap.add_argument("--project", default="OK Fleet (okf)")
+    ap.add_argument("--project", default="OK Fleet")
     args = ap.parse_args()
 
     if not args.reference:

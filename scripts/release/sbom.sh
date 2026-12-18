@@ -21,14 +21,14 @@ GOFLAGS= GOBIN="$GOBIN" go install \
     "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@${CDXGOMOD_VERSION}"
 
 for platform in $REL_PLATFORMS; do
-    bin="$BIN/$platform/okf"
+    bin="$BIN/$platform/ok2"
     [ -f "$bin" ] || continue
-    sbom="$OUT/okf-$platform.cdx.json"
+    sbom="$OUT/ok2-$platform.cdx.json"
     log "sbom $platform"
     "$GOBIN/cyclonedx-gomod" bin -json -std -version "$REL_COMMIT" \
         -notimestamp -noserial -output "$sbom" "$bin"
     # Capture the embedded build info for the SBOM subject reconciliation.
-    go version -m "$bin" > "$OUT/okf-$platform.buildinfo.txt"
+    go version -m "$bin" > "$OUT/ok2-$platform.buildinfo.txt"
     printf '%s  %s  subject=%s\n' \
         "$(rel_sha256 "$sbom")" "$(basename "$sbom")" "$(rel_sha256 "$bin")"
 done

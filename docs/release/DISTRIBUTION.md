@@ -9,17 +9,17 @@ the OpenKubes Runtime.
 | Channel | Targets | Verification | Install mode |
 |---|---|---|---|
 | Standalone installer (`install.sh`) | macOS, Linux, WSL2 · amd64/arm64 | **mandatory** cosign signature over `SHA256SUMS` **and** per-archive SHA-256 | rootless → `~/.local/bin` |
-| Homebrew (`packaging/homebrew/okf.rb`) | macOS, Linux, WSL2 (Linuxbrew) · amd64/arm64 | Homebrew verifies the formula `sha256` of each archive | `brew` prefix |
-| DEB (`packaging/nfpm`) | Debian/Ubuntu + WSL2-Ubuntu · amd64/arm64 | repo/`apt` GPG signature (owner key) | `/usr/bin/okf` |
-| RPM (`packaging/nfpm`) | Fedora/RHEL/openSUSE · amd64/arm64 | RPM GPG signature (owner key) | `/usr/bin/okf` |
+| Homebrew (`packaging/homebrew/ok-fleet.rb`) | macOS, Linux, WSL2 (Linuxbrew) · amd64/arm64 | Homebrew verifies the formula `sha256` of each archive | `brew` prefix |
+| DEB (`packaging/nfpm`) | Debian/Ubuntu + WSL2-Ubuntu · amd64/arm64 | repo/`apt` GPG signature (owner key) | `/usr/bin/ok2` |
+| RPM (`packaging/nfpm`) | Fedora/RHEL/openSUSE · amd64/arm64 | RPM GPG signature (owner key) | `/usr/bin/ok2` |
 
 ## Installer guarantees (`install.sh`)
 
 Detects OS/arch (and WSL2 via `/proc/version`), downloads the matching archive +
 `SHA256SUMS` + `SHA256SUMS.sigstore.json`, then **fails closed** unless *both* the
 cosign signature and the archive checksum verify. Installs rootless (no `sudo`,
-XDG paths). Signature identity/issuer are configurable (`OKF_COSIGN_IDENTITY`,
-`OKF_COSIGN_OIDC_ISSUER`) and default to the owner's `release.yml` workflow once
+XDG paths). Signature identity/issuer are fixed — one exact, immutable workflow identity,
+not configurable (no env override). It is the owner.s `release.yml` workflow identity
 published.
 
 ## WSL2

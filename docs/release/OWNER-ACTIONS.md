@@ -16,20 +16,24 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
      dispatch (`authorize_signing=false`) builds, scans and packages but writes
      nothing to Sigstore/Rekor and publishes nothing.
 
-2. **Make the correction runnable** — merge the `run-6/release-hardening` PR into
-   `main`. The corrected `release.yml` (two pinned revisions, fail-closed) then
-   becomes dispatchable. Nothing publishes on merge.
+2. **Make the release runnable** — merge the release PRs into `main`: the
+   `run-6/release-hardening` PR first, then the `run-6/cli-rename-ok2` PR (it is
+   stacked on hardening and carries the `ok2` rename + the updated `release.yml`).
+   The qualified `ok2` application baseline is the separate pinned branch
+   `run-6/app-ok2-baseline` (commit `78e71446061e79388deb88e9e6aadcaa23e41530`) —
+   it needs no merge; the workflow checks it out by SHA. Nothing publishes on merge.
 
 3. **cosign / Sigstore** — nothing to set up. Signing is keyless via GitHub OIDC
    (Fulcio cert + Rekor log). You only accept that the signing identity appears in
    the public Rekor log (expected).
 
-4. **Naming / trademark** — decide `okf` is acceptable or pick an alternative
-   (registered EU/US "OKF" marks exist; "OK Fleet" looks clear).
+4. **Naming / trademark** — RESOLVED: the CLI command is `ok2`; product/repo stay
+   OK Fleet / `openkubes/ok-fleet`; the package handle is `ok-fleet`. See
+   `docs/release/CLI-NAMING.md`. No further action needed.
 
 5. **Apple Developer ID** (Kubernauts GmbH — *when membership is active*)
    - Create a **Developer ID Application** certificate; install it in your Mac keychain.
-   - `xcrun notarytool store-credentials okf-notary --apple-id <id> --team-id <TEAMID> --password <app-specific-pw>`
+   - `xcrun notarytool store-credentials ok2-notary --apple-id <id> --team-id <TEAMID> --password <app-specific-pw>`
    - Identity string: `Developer ID Application: Kubernauts GmbH (TEAMID)`.
 
 6. *(Optional, skip for now)* Linux package GPG key — only for `rpm --checksig` /
@@ -39,13 +43,14 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 ## B. Run a release
 
 **Phase 1 — now (Apple pending): Linux/WSL2 + ad-hoc macOS.**
-1. **Build/qualify (safe default):** dispatch `okf release (gated)` with
-   `app_sha=0da273f38640d8e5f8cde4b9702ba36ca7209435` (frozen Run 5 app source),
-   `tooling_sha=<merged release-hardening commit on main>`, `apple_signed=false`,
+1. **Build/qualify (safe default):** dispatch `ok2 release (gated)` with
+   `app_sha=78e71446061e79388deb88e9e6aadcaa23e41530` (qualified ok2 app
+   baseline, branch `run-6/app-ok2-baseline`),
+   `tooling_sha=<merged cli-rename-ok2 commit on main>`, `apple_signed=false`,
    `authorize_signing=false`. CI builds all targets (fail-closed byte-identity to
-   the frozen baseline), runs the **live vuln scan**, builds **nfpm DEB/RPM**,
-   archives, SBOMs and `SHA256SUMS`. It writes nothing to Sigstore and publishes
-   nothing.
+   the qualified ok2 baseline), runs the **live vuln scan**, builds **nfpm DEB/RPM**
+   (package `ok-fleet` → `/usr/bin/ok2`), archives, SBOMs and `SHA256SUMS`. It
+   writes nothing to Sigstore and publishes nothing.
 2. **Authorize signing (explicit):** re-dispatch with `authorize_signing=true`.
    CI then attests provenance and **keyless cosign-signs** the manifest — the
    public Rekor entry is the step you are authorizing. Still no publication.
@@ -53,11 +58,11 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
    WSL2 are installable now (installer / Homebrew / DEB / RPM).
 
 **Phase 2 — when Apple is active: finalize macOS.**
-5. On your Mac: `OKF_SIGN_IDENTITY="Developer ID Application: Kubernauts GmbH (TEAMID)"
-   OKF_NOTARY_PROFILE=okf-notary scripts/release/macos-sign.sh <release-dir> <version>`.
+5. On your Mac: `OK2_SIGN_IDENTITY="Developer ID Application: Kubernauts GmbH (TEAMID)"
+   OK2_NOTARY_PROFILE=ok2-notary scripts/release/macos-sign.sh <release-dir> <version>`.
 6. Re-dispatch with `apple_signed=true` (the signed darwin archives in place) — the
    final `SHA256SUMS` is **regenerated and signed after** the macOS signing, so the
-   signature always covers the notarized bytes. Verify on a clean Mac: `spctl -a -vv okf`.
+   signature always covers the notarized bytes. Verify on a clean Mac: `spctl -a -vv ok2`.
 
 **Publish — only on your word.** Upload archives, DEB/RPM, `SHA256SUMS`,
 `SHA256SUMS.sigstore.json`, SBOMs to a GitHub Release; generate and push the
