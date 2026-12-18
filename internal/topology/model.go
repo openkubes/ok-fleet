@@ -38,6 +38,17 @@ const (
 	FeedAbsent FeedState = "Absent"
 )
 
+// SyncState is the cache-synchronisation state of a cluster's observation,
+// independent of connection health and metrics freshness (ADR-002 §3, GPT G5).
+// Added in Run 7B; the Run 7A fixtures leave it empty (treated as synced).
+type SyncState string
+
+const (
+	SyncSyncing SyncState = "Syncing" // initial list not complete
+	SyncSynced  SyncState = "Synced"  // caught up
+	SyncPartial SyncState = "Partial" // a budget or RBAC limit truncated the view
+)
+
 // Phase is the observed pod phase, narrowed to what the view distinguishes.
 type Phase string
 
@@ -81,6 +92,7 @@ type ClusterView struct {
 	ID          fleet.ID
 	Name        string
 	Watch       WatchHealth
+	Sync        SyncState // cache-sync state; empty on Run 7A fixtures (treated as synced)
 	Metrics     FeedState
 	Nodes       []Node
 	Unscheduled []Pod // pending pods with no assigned node
