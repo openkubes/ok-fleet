@@ -433,7 +433,7 @@ func buildServices(c caches, derive bool) []Service {
 func activeRevision(endpoints []Endpoint, pods map[string]podRec) string {
 	rev := ""
 	for _, e := range endpoints {
-		if !e.ready {
+		if !e.Ready {
 			continue
 		}
 		p, ok := pods[e.PodUID]
