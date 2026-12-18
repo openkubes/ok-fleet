@@ -26,6 +26,7 @@ personal acceptance guide. Codex reviews this implementation before any release.
 | Homebrew | `packaging/homebrew/okf.rb` (macOS/Linux/WSL2) | `ruby -c` OK |
 | DEB/RPM | `packaging/nfpm/nfpm.yaml`, `packages.sh` (amd64+arm64, prebuilt binary) | YAML valid; DEB install cycle executed (dpkg-deb equivalent); nfpm packages on the builder |
 | Install qualification | `install-qualify.sh` (tar/deb install→upgrade→uninstall) | **EXECUTED PASS (linux-amd64): tarball + rootless + deb install/upgrade/uninstall** |
+| Signing chain | keyless cosign over `SHA256SUMS` (CI OIDC) + provenance attestation; `macos-sign.sh`, `sign.sh` | wired; keyless, no infra; owner credentials only (`OWNER-ACTIONS.md`) |
 
 > **Executed this run** (`docs/release/evidence/run-6-<id>/`): a go1.27.5 toolchain
 > was built from source (golang/go @ go1.27.5, 1.24.7 bootstrap) and used to rebuild
@@ -83,7 +84,8 @@ binaries, race suite PASS) carries forward as the Run 5 input baseline.
 ## 5. Remaining — owner credentials / foreign hosts only (no code defect, no design gap)
 
 Technical qualification is complete up to the points that physically require
-owner credentials or a non-amd64 / foreign host:
+owner credentials or a non-amd64 / foreign host. The exact step-by-step is in
+**`docs/release/OWNER-ACTIONS.md`**:
 
 1. **Public naming / trademark** clearance for `okf` (registered EU/US "OKF"
    marks; "OK Fleet" appears clear). Working names retained.

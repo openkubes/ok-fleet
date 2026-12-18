@@ -13,9 +13,9 @@ REL=${1:?usage: checksums.sh <release-dir>}
 cd "$REL"
 
 set +e
-files=$(find archives bin sbom -type f 2>/dev/null | LC_ALL=C sort)
+files=$(find archives bin sbom packages -type f 2>/dev/null | LC_ALL=C sort)
 set -e
-[ -n "$files" ] || die "no artifacts found under $REL (archives/ bin/ sbom/)"
+[ -n "$files" ] || die "no artifacts found under $REL (archives/ bin/ sbom/ packages/)"
 
 : > SHA256SUMS
 for f in $files; do

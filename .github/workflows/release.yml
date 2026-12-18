@@ -1,17 +1,17 @@
 # Gated Run 6 release workflow. PREPARED, NOT ARMED.
 #
-#   * manual dispatch only (no push/tag trigger),
-#   * runs in a protected `release` environment (owner approval gate),
-#   * least privilege: build job is contents:read; a separate job holds the
-#     id-token/attestations scopes; NO job has contents:write and there is NO
-#     publish/release step — publication stays an explicit owner action,
-#   * every action pinned by commit SHA; toolchain pinned via go.mod (go1.27.5),
-#   * reproducible build, SBOM, live vuln scan, checksums, build-provenance
-#     attestation — all produced here; signing (cosign) and notarization are
-#     owner-gated and documented in docs/release/.
+#   * manual dispatch only; runs in a protected `release` environment (owner gate);
+#   * least privilege: build job is contents:read; a separate sign job holds the
+#     id-token/attestations scopes; NO job has contents:write, NO publish step;
+#   * every action pinned by commit SHA; toolchain pinned via go.mod (go1.27.5);
+#   * KEYLESS signing only — GitHub OIDC → Sigstore/cosign over SHA256SUMS, plus
+#     build-provenance attestation. No keys, no KMS, no signing infrastructure.
 #
-# This file is committed on run-6/release-engineering for review. It does not
-# run until the owner creates the `release` environment and approves a dispatch.
+# macOS Developer ID signing + notarization is NOT done here (it needs the owner's
+# Apple credentials and changes the darwin bytes). When it is used, run it first on
+# the owner's mac (scripts/release/macos-sign.sh), then produce the FINAL SHA256SUMS
+# and cosign signature with scripts/release/sign.sh — so the signature never covers
+# stale bytes. See docs/release/OWNER-ACTIONS.md.
 name: okf release (gated)
 
 on:
@@ -30,7 +30,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    environment: release           # protected: owner approval required
+    environment: release
     permissions:
       contents: read
     steps:
@@ -44,25 +44,25 @@ jobs:
             || { echo "checked-out SHA does not match approved source_sha"; exit 1; }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version-file: go.mod   # pins go1.27.5; verified via Go checksum DB
-      - name: Seed module cache (isolated)
-        run: go mod download
+          go-version-file: go.mod   # pins go1.27.5, verified via Go checksum DB
+      - run: go mod download
       - name: Reproducible build (4 targets)
         run: sh scripts/release/build.sh out/release
       - name: SBOM per target
         run: sh scripts/release/sbom.sh out/release/bin out/release/sbom
       - name: Vulnerability scan (live DB)
         run: sh scripts/release/vulncheck.sh out/release/bin out/vuln
-      - name: Package archives + DEB/RPM
+      - name: Package archives
         run: |
           python3 scripts/release/package.py --binaries out/release/bin \
             --output out/release/archives --version "${{ github.event.inputs.version }}" \
             --commit "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" \
             --docs LICENSE NOTICE THIRD-PARTY-NOTICES.md
-          command -v nfpm >/dev/null 2>&1 \
-            && sh scripts/release/packages.sh out/release/bin out/release/packages "${{ github.event.inputs.version }}" \
-            || echo "nfpm not installed on runner; DEB/RPM skipped"
-      - name: Checksums (SHA256SUMS last)
+      - name: DEB/RPM via nfpm (amd64 + arm64)
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
+          sh scripts/release/packages.sh out/release/bin out/release/packages "${{ github.event.inputs.version }}"
+      - name: Checksums (SHA256SUMS last, covers archives/bin/sbom/packages)
         run: sh scripts/release/checksums.sh out/release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -72,23 +72,40 @@ jobs:
             out/vuln/**
           if-no-files-found: error
 
-  attest:
+  sign:
     needs: build
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: read
-      id-token: write          # OIDC for keyless attestation only
-      attestations: write      # GitHub build-provenance attestations only
+      id-token: write        # OIDC for keyless cosign + attestation
+      attestations: write    # GitHub build-provenance attestation
     steps:
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
         with:
           name: okf-release-candidate
           path: candidate
-      - name: Attest build provenance for the archives
+      - name: Build-provenance attestation for archives + packages
         uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2
         with:
-          subject-path: "candidate/release/archives/*.tar.gz"
-      # NOTE: cosign signing of SHA256SUMS, DEB/RPM GPG signing, macOS
-      # Developer ID signing + notarization, and publication are deliberately
-      # NOT here. They are owner-gated steps documented in docs/release/.
+          subject-path: |
+            candidate/release/archives/*.tar.gz
+            candidate/release/packages/*
+      - uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+      - name: Keyless cosign signature over SHA256SUMS
+        env:
+          COSIGN_YES: "true"
+        run: |
+          cd candidate/release
+          cosign sign-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: okf-signed-manifest
+          path: candidate/release/SHA256SUMS.sigstore.json
+          if-no-files-found: error
+      # NO publish/release step. Publication is an explicit owner action after
+      # Developer-ID signing (if used) and owner authorization.
