@@ -6,6 +6,12 @@ REL_COMMIT_EXPECTED="0da273f38640d8e5f8cde4b9702ba36ca7209435"
 REL_GO_VERSION="go1.27.5"
 REL_PLATFORMS="darwin-arm64 darwin-amd64 linux-arm64 linux-amd64"
 
+# ONE exact, immutable keyless-signing identity. Must match install.sh and
+# .github/workflows/release.yml byte-for-byte (asserted by the identity-drift
+# regression test). Never a regex; never overridable.
+REL_COSIGN_IDENTITY="https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
+REL_COSIGN_ISSUER="https://token.actions.githubusercontent.com"
+
 rel_init() {
     set -eu
     umask 077
@@ -59,6 +65,14 @@ rel_assert_toolchain() {
     fi
     [ "$v" = "$REL_GO_VERSION" ] ||
         die "active Go toolchain is '$v', expected $REL_GO_VERSION (provision it with scripts/release/toolchain.sh)"
+}
+
+# Fail-closed reproducibility gate: assert a built binary's digest equals the
+# frozen Run 5 baseline. <baseline-file> <platform> <actual-sha256>.
+rel_assert_baseline() {
+    _want=$(awk -v p="$2" '$2==p {print $1}' "$1")
+    [ -n "$_want" ] || die "no baseline digest for $2 in $1"
+    [ "$3" = "$_want" ] || die "REPRODUCIBILITY GATE FAILED for $2: built $3 != frozen baseline $_want — refusing to ship a binary that is not byte-identical to the qualified Run 5 artifact"
 }
 
 # Write SHA256SUMS over the given files, relative to $1, deterministically.

@@ -1,0 +1,23 @@
+# Release-boundary regression tests (correction #6). Fast, hermetic, no network,
+# no toolchain — runs on every PR and on main. Guards the release wiring:
+# reproducibility baseline gate, exact cosign identity (no bypass), macOS import
+# fail-closed, installer no-clobber, and the workflow fail-closed inputs.
+name: release boundary tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  boundaries:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run release-boundary regression tests
+        run: sh scripts/release/tests/run.sh
