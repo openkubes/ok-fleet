@@ -23,10 +23,20 @@ cd "$REL_ROOT"   # so relative LICENSE/NOTICE paths resolve
 for arch in amd64 arm64; do
     bin="$BIN/linux-$arch/ok2"
     [ -f "$bin" ] || die "missing binary for linux-$arch"
-    OK2_ARCH="$arch" OK2_BIN="$bin" OK2_VERSION="$VERSION" \
-        nfpm package -f "$cfg" -p deb -t "$OUT/"
-    OK2_ARCH="$arch" OK2_BIN="$bin" OK2_VERSION="$VERSION" \
-        nfpm package -f "$cfg" -p rpm -t "$OUT/"
+    # Render the nfpm config ourselves. nfpm's own ${VAR} expansion is NOT relied
+    # upon: nfpm v2.43.0 does not expand ${OK2_BIN} in contents[].src (it globs
+    # the literal string and fails "no matching files"). A sed render is
+    # deterministic and version-independent, and we assert no placeholder slips
+    # through, so packaging fails closed rather than producing an empty package.
+    rendered="$OUT/.nfpm-linux-$arch.yaml"
+    sed -e "s|\${OK2_ARCH}|$arch|g" \
+        -e "s|\${OK2_BIN}|$bin|g" \
+        -e "s|\${OK2_VERSION}|$VERSION|g" \
+        "$cfg" > "$rendered"
+    ! grep -q '[$]{OK2_' "$rendered" || die "nfpm config has unresolved placeholders after render"
+    nfpm package -f "$rendered" -p deb -t "$OUT/"
+    nfpm package -f "$rendered" -p rpm -t "$OUT/"
+    rm -f "$rendered"
     log "packaged linux-$arch (deb, rpm)"
 done
 

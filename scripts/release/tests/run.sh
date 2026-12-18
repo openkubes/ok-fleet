@@ -129,6 +129,17 @@ grep -q 'FAIL rpm-missing'        "$REL/install-qualify.sh" && ok "missing .rpm 
 expect_fail "no silent '&& echo PASS' in install-qualify" \
   grep -qE '>/dev/null 2>&1 && (smoke|echo "PASS)' "$REL/install-qualify.sh"
 
+echo "== nfpm packaging renders its config (no reliance on nfpm env expansion) =="
+grep -q 'nfpm package -f "$rendered"' "$REL/packages.sh" && ok "nfpm uses the rendered config" || bad "nfpm config not rendered"
+expect_fail "nfpm is NOT handed the raw template" grep -qE 'nfpm package -f "\$cfg"' "$REL/packages.sh"
+grep -q 'unresolved placeholders after render' "$REL/packages.sh" && ok "render is fail-closed on leftover placeholders" || bad "render fail-closed guard"
+rtmp=$(mktemp)
+sed -e 's|${OK2_ARCH}|amd64|g' -e 's|${OK2_BIN}|/x/ok2|g' -e 's|${OK2_VERSION}|v9|g' \
+    "$ROOT/packaging/nfpm/nfpm.yaml" > "$rtmp"
+grep -q '[$]{OK2_' "$rtmp" && bad "placeholder survives render" || ok "render leaves no OK2_ placeholder"
+grep -q 'src: "/x/ok2"' "$rtmp" && ok "render substitutes the binary src" || bad "render src substitution"
+rm -f "$rtmp"
+
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
