@@ -237,27 +237,30 @@ func (m *Model) nodeCard(n topology.Node, t topoTheme, L topoLayout, tag string)
 	return m.card(strings.Join(lines, "\n"), m.borderColor(t), L)
 }
 
+// nodeMeterLines renders one meter per line so the label, percentage and bar
+// stay together and never wrap inside the card.
 func (m *Model) nodeMeterLines(n topology.Node, t topoTheme, L topoLayout) []string {
-	if L.text >= 40 {
-		half := (L.text - 2) / 2
-		return []string{inlineMeter("cpu", n.CPU, t, half) + "  " + inlineMeter("mem", n.Mem, t, half)}
-	}
 	return []string{inlineMeter("cpu", n.CPU, t, L.text), inlineMeter("mem", n.Mem, t, L.text)}
 }
 
 // inlineMeter renders "label NN% [bar]" — the percentage inline, before the bar.
+// It sizes the bar to leave a column of slack so the line never wraps.
 func inlineMeter(label string, mt topology.Meter, t topoTheme, budget int) string {
-	cells := budget - 9
-	if cells < 3 {
-		cells = 3
-	}
 	pct := mt.Percent()
 	if pct < 0 {
 		state := "n/a"
 		if mt.State == topology.FeedStale {
 			state = "stale"
 		}
-		return t.style("muted").Render(fmt.Sprintf("%s %s %s", label, strings.Repeat("·", cells), state))
+		dots := budget - 6 - len(state)
+		if dots < 3 {
+			dots = 3
+		}
+		return t.style("muted").Render(label + " " + strings.Repeat("·", dots) + " " + state)
+	}
+	cells := budget - 10
+	if cells < 3 {
+		cells = 3
 	}
 	filled := pct * cells / 100
 	if filled > cells {
@@ -358,7 +361,7 @@ func (m *Model) renderRollout(c topology.ClusterView, t topoTheme, L topoLayout)
 		out = append(out, "")
 	}
 	for _, s := range c.Services {
-		out = append(out, m.serviceConnector(s, c, t)...)
+		out = append(out, m.serviceConnector(s, c, t, L)...)
 	}
 	return out
 }
@@ -377,34 +380,36 @@ func (m *Model) revisionBox(r topology.Revision, pods []topology.Pod, revRole st
 	return m.card(strings.Join(lines, "\n"), m.borderColor(t), L)
 }
 
-// serviceConnector draws a visual connector from the active revision down to the
-// Service. The active backend is derived only from the observed selector and
-// EndpointSlice membership; traffic share is never inferred.
-func (m *Model) serviceConnector(s topology.Service, c topology.ClusterView, t topoTheme) []string {
+// serviceConnector draws a visual connector that drops from the ACTIVE revision
+// card into the Service line, aligned to that card's column. The active backend
+// is derived only from the observed selector and EndpointSlice membership;
+// traffic share is never inferred.
+func (m *Model) serviceConnector(s topology.Service, c topology.ClusterView, t topoTheme, L topoLayout) []string {
 	revs := revisionOrder(c)
-	var active, others string
+	activeIdx := 0
 	for i, rev := range revs {
 		if rev == s.ActiveRev {
-			active = t.style("active").Render(fmt.Sprintf("%s ●▶ %d endpoints  ACTIVE", rev, s.ReadyEndpoints()))
-		} else {
-			e := t.style(revColor(i)).Render(rev) + t.style("inactive").Render(" ✗ 0 endpoints")
-			if s.Switched() && rev == s.PrevRev {
-				e += t.style("muted").Render(" (was active)")
-			}
-			if others != "" {
-				others += "    "
-			}
-			others += e
+			activeIdx = i
 		}
 	}
+	cardWidth := L.box + 2
+	rowWidth := len(revs)*cardWidth + max(0, len(revs)-1)*L.gap
+	offset := 2 // fallback: left-aligned if the revision boxes wrapped
+	if len(revs) > 0 && rowWidth <= m.width {
+		offset = activeIdx*(cardWidth+L.gap) + 2
+	}
+	pad := strings.Repeat(" ", offset)
+	indent := strings.Repeat(" ", offset+4)
+	prev := ""
+	if s.Switched() {
+		prev = "  ·  was " + s.PrevRev + " (0 endpoints)"
+	}
 	return []string{
-		"  " + active + "          " + others,
-		"  " + t.style("active").Render("│"),
-		"  " + t.style("active").Render("└─▶ ") + t.style("accent").Render("Service "+s.Namespace+"/"+s.Name) +
-			t.style("muted").Render("   selector "+selectorText(s.Selector)),
-		"      " + t.style("muted").Render("active backend: ") + t.style("active").Render(s.ActiveRev) +
-			t.style("muted").Render("  (observed Service selector + EndpointSlice)"),
-		"      " + t.style("muted").Render("ⓘ traffic share not inferred — endpoint membership only"),
+		pad + t.style("active").Render("│"),
+		pad + t.style("active").Render("└─▶ ") + t.style("accent").Render("Service "+s.Namespace+"/"+s.Name) +
+			t.style("muted").Render("  active backend ") + t.style("active").Render(fmt.Sprintf("%s · %d endpoints", s.ActiveRev, s.ReadyEndpoints())),
+		indent + t.style("muted").Render("selector "+selectorText(s.Selector)+prev),
+		indent + t.style("muted").Render("ⓘ traffic share not inferred — observed selector + EndpointSlice membership only"),
 	}
 }
 
@@ -543,8 +548,13 @@ func (m *Model) renderTimelineRich(c topology.ClusterView, t topoTheme, L topoLa
 		case topology.EventPending, topology.EventStale:
 			role = "progressing"
 		}
+		kind := string(e.Kind)
+		pad := 17 - len(kind) // longest kind is "EndpointChanged" (15); keep ≥2 cols
+		if pad < 2 {
+			pad = 2
+		}
 		out = append(out, t.style("muted").Render("  "+e.At.Format("15:04:05")+"  ")+
-			t.style(role).Render(fmt.Sprintf("%-15s", e.Kind))+
+			t.style(role).Render(kind)+strings.Repeat(" ", pad)+
 			t.style("accent").Render(e.Ref)+t.style("muted").Render("  "+e.Note))
 	}
 	return out

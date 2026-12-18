@@ -202,6 +202,96 @@ func TestNodeDrainDistinctReplacementUIDs(t *testing.T) {
 	}
 }
 
+func TestNodeDrainThreeFrames(t *testing.T) {
+	sc := NodeDrain()
+	if len(sc.Frames) != 3 {
+		t.Fatalf("want 3 drain frames, got %d", len(sc.Frames))
+	}
+	cordoned := func(s Snapshot) Node {
+		for _, n := range s.Clusters[0].Nodes {
+			if n.Cordoned {
+				return n
+			}
+		}
+		t.Fatal("no cordoned node in frame")
+		return Node{}
+	}
+
+	// Frame 0 — running: three pods on the cordoned node, none terminating.
+	f0 := cordoned(sc.Frames[0])
+	if len(f0.Pods) != 3 {
+		t.Fatalf("frame 0: cordoned node should run 3 pods, got %d", len(f0.Pods))
+	}
+	for _, p := range f0.Pods {
+		if p.Terminating {
+			t.Errorf("frame 0: pod %s should not be terminating", p.UID)
+		}
+	}
+
+	// Frame 1 — draining: those pods terminate; replacements have DISTINCT UIDs.
+	leaving := map[string]string{} // owner -> leaving UID
+	for _, p := range cordoned(sc.Frames[1]).Pods {
+		if !p.Terminating {
+			t.Errorf("frame 1: cordoned pod %s should be terminating", p.UID)
+		}
+		leaving[p.OwnerName] = p.UID
+	}
+	if len(leaving) != 3 {
+		t.Fatalf("frame 1: want 3 terminating pods, got %d", len(leaving))
+	}
+	f1 := sc.Frames[1].Clusters[0]
+	repl := map[string]string{} // owner -> replacement UID
+	for _, n := range f1.Nodes {
+		if n.Cordoned {
+			continue
+		}
+		for _, p := range n.Pods {
+			if !p.Terminating {
+				repl[p.OwnerName] = p.UID
+			}
+		}
+	}
+	for _, p := range f1.Unscheduled {
+		repl[p.OwnerName] = p.UID
+	}
+	for owner, luid := range leaving {
+		ruid, ok := repl[owner]
+		if !ok {
+			t.Errorf("frame 1: owner %s has no replacement", owner)
+			continue
+		}
+		if ruid == luid {
+			t.Errorf("frame 1: owner %s replacement reuses UID %s (implies migration)", owner, luid)
+		}
+	}
+	if len(f1.Unscheduled) == 0 || f1.Unscheduled[0].Reason == "" {
+		t.Error("frame 1: expected a pending replacement carrying a scheduler reason")
+	}
+
+	// Frame 2 — settled: cordoned node empty; replacements ready; pending remains.
+	if pods := cordoned(sc.Frames[2]).Pods; len(pods) != 0 {
+		t.Errorf("frame 2: cordoned node should be empty, got %d pods", len(pods))
+	}
+	f2 := sc.Frames[2].Clusters[0]
+	readyRepl := 0
+	for _, n := range f2.Nodes {
+		if n.Cordoned {
+			continue
+		}
+		for _, p := range n.Pods {
+			if p.Ready {
+				readyRepl++
+			}
+		}
+	}
+	if readyRepl < 2 {
+		t.Errorf("frame 2: want >=2 ready replacements, got %d", readyRepl)
+	}
+	if len(f2.Unscheduled) == 0 {
+		t.Error("frame 2: the capacity-blocked pod should remain pending")
+	}
+}
+
 func TestStaleRestrictedExplicit(t *testing.T) {
 	frame := StaleRestricted().Frames[0]
 	byName := map[string]ClusterView{}
