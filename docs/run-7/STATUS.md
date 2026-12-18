@@ -57,8 +57,10 @@ Build `ok2`, run `:topology`, step the six scenarios against the matrix in
 ## Run 7B — Gate A (offline implementation) COMPLETE
 
 ADR-002 Accepted (three-way review complete). Gate A (offline implementation)
-GO given; Gate B (live cluster access) still pending a separate owner approval.
-All work offline and read-only; no cluster I/O. CI-qualified on each push.
+GO given and complete; Gate B (read-only live qualification) GO given — launch
+wiring landed, qualified offline, live run executed by the owner (see below).
+All dev-environment work is offline and read-only; no cluster I/O from CI.
+CI-qualified on each push.
 
 Architecture note: the kube layer is already a hand-rolled, byte-capped,
 policy-guarded GET client (no clientset/informer/reflector), so the LiveSource
@@ -86,26 +88,46 @@ Done (CI-qualified):
   conclusion-suppression** (`derive` gate) when services/endpointslices/pods are
   unsynced, restricted or budget-truncated; observed PrevRev switch tracked.
 - **Step 4** — `internal/tui`: source-agnostic topology screen with a live mode
-  (green **LIVE** banner vs FIXTURE PLAYBACK, per-cluster sync badges). The
-  `:topology-live` command is **gated to Gate B** — it shows a notice and never
-  contacts a cluster in this build; the live render path is exercised offline.
+  (green **LIVE** banner vs FIXTURE PLAYBACK, per-cluster sync badges); live
+  render path exercised offline.
 - **Step 5** — full sweep green on every push (gofmt, `go mod verify`, `go vet`,
   `go test -race ./...`, build) on ubuntu-24.04 + macos-15 under go1.27.5.
-- **Step 6** — `ok2-preview` (darwin/arm64, unsigned) from `dd37165`, SHA256
-  `4d84711bed0cda79eae80ae3c0537947d06037be7df314d5afac0cd2663c77f1` (preview
-  run `50396082777`).
+- **Step 6** — Gate-A `ok2-preview` (darwin/arm64, unsigned) from `dd37165`,
+  SHA256 `4d84711bed0cda79eae80ae3c0537947d06037be7df314d5afac0cd2663c77f1`.
 
-## Reached: Gate B (live cluster access) — PENDING owner approval
+## Run 7B — Gate B (read-only live qualification) IN PROGRESS
 
-Gate A is complete and CI-qualified. **Stop here.** A separate explicit owner GO
-is required for live cluster access. The read-only live acceptance plan for
-`ok-ai`/`ok-iot` — Gate B wiring, the read-only ClusterRole, run steps, audit-log
-verification checklist and safeguards — is in
-[`04-GATE-B-LIVE-ACCEPTANCE-PLAN.md`](04-GATE-B-LIVE-ACCEPTANCE-PLAN.md).
+Owner GO received for controlled read-only live qualification on `ok-ai`, then
+`ok-ai`+`ok-iot`. Launch wiring landed and CI-qualified **offline** (no cluster
+I/O from the dev environment); the live qualification run is executed by the
+owner with the preview binary.
+
+- **Launch wiring** — `:topology-live` builds a bounded read-only `LiveSource`
+  from the clusters connected (monitored) in the fleet: `Session.Material()`
+  rebuilds existing read-only material via the unchanged ADR-001 path (no
+  exec-auth expansion); `Monitor.Monitored()` enumerates them. No cluster →
+  connect-first notice, contacts nothing. Connect `ok-ai`, then also `ok-iot`,
+  for simultaneous multi-cluster topology.
+- **Utilization** — a list-only `metrics.k8s.io/nodes` poll (no watch; byte caps
+  before decode) feeds node CPU/MEM meters; `allocatable` from the Node object.
+  Fresh only with both allocatable and an observed sample — never implied from
+  capacity. Absent when metrics-server/RBAC absent. Watcher policy allows
+  metrics-nodes LIST only; node-metrics WATCH and pod-metrics denied.
+- **RBAC** — dedicated read-only `ServiceAccount`/`ClusterRole`/binding in
+  [`ok-fleet-topology-readonly-rbac.yaml`](ok-fleet-topology-readonly-rbac.yaml);
+  **owner reviews and applies** before any live run (ok2 does not apply RBAC).
+- **Qualified at** commit `b16f5ca` (verify green ubuntu+macos). **Gate-B
+  preview** `ok2-preview` (darwin/arm64, unsigned): SHA256
+  `993004b2ac30cdfd762a5b120cf0e989cb6b3f342eae388270ca83ac36aec321`.
+- Run steps + acceptance checklist (topology, utilization, revisions, endpoint
+  correlation, reconnect, clean shutdown, zero-mutation audit) in
+  [`04-GATE-B-LIVE-ACCEPTANCE-PLAN.md`](04-GATE-B-LIVE-ACCEPTANCE-PLAN.md).
+
+No workload mutations, no disruptive scenarios, no merge, signing or publication.
 
 Not started (owner-gated / later): Argo Rollouts adapter (follow-up ticket);
 folding `:topology`/`:topology-live` into the product README; Jira story under
-OK-259. No merge, signing or publication.
+OK-259.
 
 ## Gates respected
 No merge to main, no signing, no publication, no live cluster access. Branch

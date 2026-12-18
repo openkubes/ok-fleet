@@ -1,9 +1,11 @@
 # Run 7B — Gate B read-only live acceptance plan (ok-ai, ok-iot)
 
-**Status:** proposed, **owner-gated**. Gate A (offline implementation) is complete
-and CI-qualified; this plan is executed **only after a separate explicit owner GO
-for live cluster access** (Gate B). Until then `ok2` contacts no cluster via
-topology — the `:topology-live` command is gated and shows a notice.
+**Status:** owner GO for Gate B received (controlled read-only live
+qualification). The launch wiring is landed and CI-qualified offline; execution
+on live clusters is yours to run with the preview binary. RBAC provisioning is
+**explicitly owner-reviewed and applied by you** before any live run (see the
+manifest `ok-fleet-topology-readonly-rbac.yaml`). No workload mutations, no merge,
+signing or publication.
 
 ## Preconditions
 
@@ -15,48 +17,54 @@ topology — the `:topology-live` command is gated and shows a notice.
   fail-closed RBAC, no exec-auth expansion, byte caps before decode).
 - A separate owner approval for live access (Gate B).
 
-## Step 1 — the Gate B wiring (small, owner-approved change)
+## Step 1 — the Gate B wiring (landed, CI-qualified offline)
 
-Gate A deliberately leaves the live path unreachable. Gate B adds, as its own
-reviewed change:
+`:topology-live` now launches a bounded read-only `LiveSource` over the clusters
+you have **connected (monitored)** in the fleet view:
 
-1. Ungate `:topology-live` (remove the Gate-B notice).
-2. Build a `topology.Target` per selected fleet context from the existing
-   catalog (`catalog.OpenMaterial`, read-only credentials) and pass it to
-   `topology.NewLiveSource`. No new credential handling — reuse the ADR-001 auth
-   wrappers unchanged.
+- `Session.Material()` rebuilds each connected cluster's **existing read-only
+  material** through the unchanged ADR-001 auth path (no new credential handling,
+  no exec-auth expansion); `Monitor.Monitored()` enumerates them;
+  `launchLiveTopology` builds a `topology.Target` each and starts the source.
+- With **no** cluster connected, the screen shows a connect-first notice and
+  contacts nothing.
+- Connect **ok-ai** → `:topology-live` shows one cluster live. Connect **ok-iot**
+  as well and reopen → both render simultaneously (multi-cluster topology).
 
-This change is additive and offline-testable; it is **not** part of Gate A.
+This is additive and offline-testable (fake-client tests, no cluster I/O); it is
+**not** part of the frozen Gate A baseline conceptually, but is on the same
+`run-7/live-topology` branch and CI-qualified.
 
-## Step 2 — provision read-only credentials (per test cluster)
+## Step 2 — review and provision read-only credentials (per test cluster)
 
-On **ok-ai** and **ok-iot**, create a dedicated, least-privilege read-only
-identity — never the admin context:
+**Review `docs/run-7/ok-fleet-topology-readonly-rbac.yaml` first**, then apply it
+yourself — ok2 does not apply RBAC. Start with **ok-ai**, then **ok-iot**:
 
 ```sh
-kubectl create serviceaccount ok-fleet-topology -n kube-system
-kubectl apply -f ok-fleet-topology-readonly-clusterrole.yaml   # ADR-002 §2
-kubectl create clusterrolebinding ok-fleet-topology \
-  --clusterrole=ok-fleet-topology-readonly \
-  --serviceaccount=kube-system:ok-fleet-topology
+kubectl --context ok-ai apply -f docs/run-7/ok-fleet-topology-readonly-rbac.yaml
 # mint a short-lived read-only token and build a kubeconfig context
-kubectl create token ok-fleet-topology -n kube-system --duration=2h
+kubectl --context ok-ai create token ok-fleet-topology -n kube-system --duration=2h
 ```
 
-The ClusterRole is exactly the ADR-002 §2 role: `get,list,watch` on nodes, pods,
+The ClusterRole grants, and only grants: `get,list,watch` on nodes, pods,
 services, deployments, replicasets, endpointslices; `get,list` on
-`events.k8s.io/v1`; **no secrets, no configmaps, no write verbs**. Add the two
-contexts to a kubeconfig and point `ok2` at it (no change to the global
-current-context).
+`events.k8s.io/v1` events; `get,list` on `metrics.k8s.io` nodes (utilization,
+list-only — drop that rule to run without live CPU/memory). **No secrets, no
+configmaps, no write verbs.** Add each cluster as a read-only kubeconfig context
+(never the admin context, no change to the global current-context).
 
-## Step 3 — build and run
+## Step 3 — run (ok-ai first, then add ok-iot)
+
+Install the preview (SHA below) and point it at the read-only context(s):
 
 ```sh
-git switch run-7/live-topology            # (+ the Gate B wiring change)
-go build -trimpath -o bin/ok2 ./cmd/fleet
-ok2 --config fleet.yaml                    # the two read-only contexts
-# : then "topology-live", Enter
+ok2-preview --config fleet.yaml     # fleet lists the read-only ok-ai (then +ok-iot) contexts
+# in ok2: connect ok-ai in the fleet, then  :  → "topology-live"  → Enter
 ```
+
+Single cluster: connect **ok-ai**, open `:topology-live`. Multi-cluster: connect
+**ok-iot** as well, reopen `:topology-live` → both clusters render side by side.
+`q`/`Esc` closes all watches.
 
 ## Step 4 — acceptance checklist
 
@@ -67,6 +75,12 @@ Verify with the clusters' **API-server audit logs** alongside the UI.
       the allowlist**, no `sendInitialEvents`/`resourceVersionMatch`.
 - [ ] **Topology** — nodes, pods and workloads render per cluster; `ok-ai` and
       `ok-iot` are independent; duplicate names across clusters are not conflated.
+- [ ] **Utilization** — node CPU/memory meters show observed usage when
+      metrics.k8s.io is present; with the metrics rule omitted (or no
+      metrics-server) meters read `n/a` and nothing else regresses. Usage is
+      never implied from capacity alone.
+- [ ] **Revisions** — a Deployment's revision ladder renders (active vs
+      superseded); a rolling update shows the new revision scaling up.
 - [ ] **Sync states** — a cluster shows `syncing` until caught up, then `live`;
       the badge is `live` (no `sim·`).
 - [ ] **Integrity (G6)** — the blue-green active backend appears only when the
@@ -85,10 +99,12 @@ Verify with the clusters' **API-server audit logs** alongside the UI.
 ## Safeguards
 
 Server-side RBAC is authoritative and read-only; the app-level RoundTripper
-enforces GET-only + the watch allowlist + byte caps independently (defence in
-depth); credentials flow through the unchanged ADR-001 wrappers (no exec-auth
-expansion); any trust-material change is treated as `ErrChanged`, never silently
-accepted. No merge, signing or publication is part of this plan.
+enforces GET-only + the watch allowlist (metrics.k8s.io/nodes is LIST-only) +
+byte caps independently (defence in depth); credentials flow through the
+unchanged ADR-001 wrappers (no exec-auth expansion); any trust-material change is
+treated as `ErrChanged`, never silently accepted. **No workload mutations and no
+disruptive scenarios** are run against live workloads — observation only. No
+merge, signing or publication is part of this plan.
 
 ## Sign-off
 
