@@ -69,6 +69,8 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		return err
 	})
 	nearLimit := flags.Int64("near-limit", 90, "Near-limit filter percentage")
+	warn := flags.Int64("utilization-warn", 90, "Utilization warning percentage")
+	critical := flags.Int64("utilization-critical", 100, "Utilization critical percentage")
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
@@ -77,9 +79,12 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		fmt.Fprintln(output, "  --alias NAME=FILE#CONTEXT   Label an exact file and context")
 		fmt.Fprintln(output, "  --allow-crd GROUP/VERSION/RESOURCE@SCOPE   Allow a served custom resource")
 		fmt.Fprintln(output, "  --near-limit PERCENT       Set the near-limit filter threshold (default 90)")
+		fmt.Fprintln(output, "  --utilization-warn PERCENT      Mark warning utilization (default 90)")
+		fmt.Fprintln(output, "  --utilization-critical PERCENT  Mark critical utilization (default 100)")
 		return nil
 	}
-	if err != nil || flags.NArg() != 0 || *nearLimit < 1 || *nearLimit > 10000 {
+	if err != nil || flags.NArg() != 0 || *nearLimit < 1 || *nearLimit > 10000 ||
+		*warn < 1 || *critical <= *warn || *critical > 10000 {
 		return errors.New("Invalid options. Use --help for the supported flags.")
 	}
 	if len(paths.Files)+len(paths.Directories) == 0 {
@@ -87,6 +92,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	}
 	model := tui.New(ctx, app.New(paths), productName)
 	model.SetNearLimit(*nearLimit)
+	model.SetUtilizationThresholds(*warn, *critical)
 	defer model.Close()
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
 	if _, err := program.Run(); err != nil && ctx.Err() == nil {

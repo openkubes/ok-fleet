@@ -2,7 +2,7 @@
 
 One Terminal. Any Cluster.
 
-This private working build delivers context discovery, a persistent fleet sidebar, and read-only fleet health starting with the active Kubernetes context. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+This private working build opens Pods from the active Kubernetes context and keeps fleet health visible in a persistent sidebar. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
 
 ## Build and verify
 
@@ -21,7 +21,7 @@ For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenS
 ```sh
 python3.12 -m venv /tmp/okf-ux-env
 /tmp/okf-ux-env/bin/python -m pip install -r scripts/ux-requirements.txt
-python3 scripts/bounded.py 60 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
+python3 scripts/bounded.py 110 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
   --binary bin/okf --output /tmp/okf-ux --font /System/Library/Fonts/Menlo.ttc
 ```
 
@@ -29,7 +29,7 @@ On Linux set `--font` to an installed path, such as `/usr/share/fonts/truetype/d
 
 ## Context explorer
 
-OK Fleet starts on the active context from `KUBECONFIG` in listed order, or `~/.kube/config` when the variable is unset or empty. Repeatable `--kubeconfig FILE` and `--directory DIR` options replace ambient discovery. The first configured file that declares a nonempty `current-context` supplies the name, and the first configured file that defines that name supplies the context. Cluster and user records come from that context’s own file.
+OK Fleet opens Pods in the active context’s configured namespace using `KUBECONFIG` in listed order, or `~/.kube/config` when the variable is unset or empty. Repeatable `--kubeconfig FILE` and `--directory DIR` options replace ambient discovery. A kubeconfig environment export in the same shell applies when you launch the executable. The first configured file that declares a nonempty `current-context` supplies the name, and the first configured file that defines that name supplies the context. Cluster and user records come from that context’s own file.
 
 Directory scans read immediate entries and add selectable contexts. A startup with only directory inputs, a missing current context or a blocked active configuration waits for selection. OK Fleet leaves kubeconfig files and their `current-context` values intact.
 
@@ -47,7 +47,19 @@ Static tokens and client certificates with keys are supported. Secret file refer
 
 ## Resource explorer
 
-Press `x` to browse Pods, or select a resource in the command palette. Use `[` and `]` for Pods, Nodes, Deployments, Services, Namespaces and CRDs. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. Press `n` in a namespaced view to enter a namespace. A blank entry requests all namespaces. A forbidden list remains visible as a forbidden result. Use `r` to refresh and Esc to return.
+Press `x` for Pods or open the command palette with `:`. Type `ns` for the namespace selector or press `n` directly. Search the API-returned names and press Enter to select one or **All Namespaces**. If the namespace list is forbidden or incomplete, type a known namespace to try a scoped read. The server checks authorization for that read. The scope follows you through Pods, Services, Deployments and Ingresses and is remembered separately for each context during the session.
+
+| Command | View |
+| --- | --- |
+| `:ns` | Select a namespace |
+| `:po` | Pods |
+| `:svc` | Services |
+| `:deploy` | Deployments |
+| `:no` | Nodes |
+| `:ing` | Ingresses |
+| `:crd` | CRD definitions |
+
+Use `[` and `]` to cycle resource types. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. A forbidden list displays the authorization result. Use `r` to refresh, `?` for contextual help and Esc to return.
 
 For an approved custom resource, provide `--allow-crd GROUP/VERSION/RESOURCE@namespaced` or `@cluster`. In a CRD detail, select a served version and press `v` to browse allowed instances. A custom-resource instance exposes only identity and creation time. If definitions are forbidden, configured groups can use their version discovery endpoints for a metadata-only catalog. Kubernetes RBAC must also grant each selected resource and scope.
 
@@ -58,3 +70,7 @@ Pods and Nodes use the optional Kubernetes Metrics API. CPU is displayed in mill
 Press `m` to toggle the Pod operations and absolute metrics presets. Press `s` for the sort column and `d` inside the sort menu to switch direction. Press `/` to filter by name, namespace or status, `p` for quick filters and `w` to toggle columns. Use `--near-limit` to set the threshold, which defaults to 90%. Filters and numeric ordering use normalized, unrounded values, and missing values always sort last. Use `[` and `]` in Pod details to select a container.
 
 The dashboard weights node and fleet utilization by allocatable resources over matching observed nodes. Counts display reading coverage, and asterisks mark partial utilization. Metrics age out at 60 seconds. A tilde marks a displayed last-known value. Stale values are excluded from current numeric filters and fleet aggregation. Use the already scoped read-only session to refresh a resource view with `r`.
+
+Operations columns retain CPU/request, CPU/limit, memory/request and memory/limit. Narrow terminals prioritize the ratios and keep the resource name pinned during horizontal scrolling. The selected sort column shows its direction. Ratio thresholds use exact values and can be set with `--utilization-warn` and `--utilization-critical` (defaults 90% and 100%). The table uses `!` for warning, `!!` for critical, `~` for stale, `N/A` for unavailable and `partial` for incomplete. Those markers remain visible in monochrome.
+
+Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) and an independent approval gate.

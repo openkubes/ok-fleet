@@ -14,7 +14,6 @@ import (
 	"github.com/openkubes/ok-fleet/internal/kube"
 	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 type resourceView struct {
@@ -23,8 +22,7 @@ type resourceView struct {
 	inventory                          kube.Inventory
 	details                            kube.Details
 	selected, scroll, custom           int
-	loading, inside, editNamespace     bool
-	namespaceInput                     textinput.Model
+	loading, inside                    bool
 	message                            string
 	table                              []query.Row
 	options                            query.Options
@@ -72,7 +70,7 @@ func (m *Model) resetResource() {
 
 func (m *Model) setDefaultScope() {
 	if m.browser != nil && len(m.fleetRows) != 0 {
-		m.browser.scope.Namespace = m.fleetRows[m.active].Namespace
+		m.browser.scope = m.selectedScope()
 	}
 }
 
@@ -81,20 +79,22 @@ func (m *Model) openResource(collection resource.Collection) tea.Cmd {
 		return nil
 	}
 	if m.browser == nil {
-		input := textinput.New()
-		input.Prompt, input.CharLimit = "Namespace  ", 63
 		filter := textinput.New()
 		filter.Prompt, filter.Placeholder, filter.CharLimit = "Filter  ", "name, namespace, status", 128
 		filter.SetWidth(26)
-		m.browser = &resourceView{namespaceInput: input, filter: filter, hidden: make(map[query.Column]bool),
+		m.browser = &resourceView{filter: filter, hidden: make(map[query.Column]bool),
 			options: query.Options{Sort: query.Name, NearLimit: m.nearLimit}}
-		m.setDefaultScope()
 	}
+	m.setDefaultScope()
 	m.detail, m.sidebar = false, false
-	if m.browser.collection.Kind != collection.Kind {
+	if m.browser.collection != collection {
+		m.browser.filter.SetValue("")
+		m.browser.filter.Blur()
+		m.browser.options.Text = ""
 		m.browser.options.Sort, m.browser.options.Descending, m.browser.options.Quick = query.Name, false, query.None
 		m.browser.hidden = make(map[query.Column]bool)
 		m.browser.columnOffset = 0
+		m.browser.menu = noMenu
 	}
 	m.browser.collection = collection
 	return m.loadResource(false)
@@ -166,36 +166,7 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if command, handled := m.tableKey(msg); handled {
 		return command, true
 	}
-	if b.editNamespace {
-		switch k {
-		case "esc":
-			b.editNamespace = false
-			b.namespaceInput.Blur()
-		case "enter":
-			ns := strings.TrimSpace(b.namespaceInput.Value())
-			if ns != "" && len(validation.IsDNS1123Label(ns)) != 0 {
-				b.message = "Enter a Kubernetes namespace name or leave it blank for all."
-				return nil, true
-			}
-			b.editNamespace = false
-			b.namespaceInput.Blur()
-			b.scope.Namespace = ns
-			return m.loadResource(false), true
-		default:
-			return m.updateInput(msg), true
-		}
-		return nil, true
-	}
 	switch k {
-	case "n":
-		d, _ := b.collection.Definition()
-		if d.Namespaced {
-			b.editNamespace = true
-			b.namespaceInput.SetValue(b.scope.Namespace)
-			b.namespaceInput.SetWidth(max(1, m.width-32))
-			return b.namespaceInput.Focus(), true
-		}
-		return nil, true
 	case "[", "]":
 		delta := 1
 		if k == "[" {
@@ -231,7 +202,7 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "r":
 		return m.loadResource(true), true
 	case "up", "k", "down", "j":
-		if m.sidebar && !m.full {
+		if m.sidebarFocused() {
 			return nil, false
 		}
 		delta := 1
@@ -246,7 +217,7 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case "enter":
-		if (m.sidebar && !m.full) || m.monitor.Session(m.activeID()) == nil {
+		if (m.sidebarFocused()) || m.monitor.Session(m.activeID()) == nil {
 			return nil, false
 		}
 		if !b.inside && !b.loading && len(b.table) != 0 {
@@ -278,8 +249,12 @@ func (m *Model) resourceScopeLabel() string {
 	if b.inside && len(b.table) > 0 {
 		return "ns " + b.table[b.selected].Namespace
 	}
-	if b.scope.Namespace != "" {
-		return "ns " + b.scope.Namespace
+	return scopeLabel(b.scope)
+}
+
+func scopeLabel(scope resource.Scope) string {
+	if scope.Namespace != "" {
+		return "ns " + scope.Namespace
 	}
 	return "all namespaces"
 }
@@ -291,10 +266,7 @@ func (m *Model) resourceLines(width, height int) []string {
 		start := min(b.scroll, max(0, len(lines)-height))
 		return lines[start:min(len(lines), start+height)]
 	}
-	out := []string{m.accent(strings.ToUpper(safe(b.collection.Label()))), "Scope  " + safe(m.resourceScopeLabel())}
-	if b.editNamespace {
-		out = append(out, b.namespaceInput.View(), "Blank selects all namespaces.")
-	}
+	out := []string{m.focusTitle(strings.ToUpper(safe(b.collection.Label())))}
 	if b.message != "" {
 		out = append(out, safe(b.message))
 	}
@@ -339,7 +311,7 @@ func (m *Model) objectLines(width int) []string {
 	if len(b.table) == 0 {
 		return []string{"No selected object"}
 	}
-	out := []string{m.accent("DETAILS  ·  " + safe(b.table[b.selected].Name)), ""}
+	out := []string{m.focusTitle("DETAILS  ·  " + safe(b.table[b.selected].Name))}
 	switch {
 	case b.loading:
 		out = append(out, "Loading resource details…")
@@ -347,7 +319,7 @@ func (m *Model) objectLines(width int) []string {
 		out = append(out, string(b.details.State))
 	default:
 		o := b.details.Object
-		out = append(out, "Namespace  "+safe(o.Namespace), "Status     "+safe(o.Status))
+		out = append(out, "Namespace  "+safe(o.Namespace), "Status     "+m.conditionStyle(o.Condition, safe(o.Status)))
 		if !o.Created.IsZero() {
 			out = append(out, "Age        "+age(m.now(), o.Created))
 		}
@@ -384,14 +356,14 @@ func (m *Model) resourceFooter() string {
 	if b.menu != noMenu {
 		return "↑ ↓ Select   Enter Apply   d Direction   Esc Back"
 	}
-	if b.editNamespace {
-		return "Enter Apply scope   Esc Cancel"
-	}
 	if b.inside {
 		if len(b.details.Object.Customs) > 0 {
 			return "[ ] Version   v Browse instances   r Retry   Esc Back"
 		}
-		return "[ ] Container   ↑ ↓ Scroll   r Retry   Esc Back"
+		return "[ ] Container   ↑ ↓ Scroll   f Full   ? Help   r Retry   Esc Back"
 	}
-	return "Enter Details   / Filter   s Sort   p Quick   m Metrics   w Columns   ← → Scroll"
+	if m.width < 90 {
+		return "n NS  : Go  ? Help  f Full  / Filter  s Sort  p Quick  m Metrics"
+	}
+	return "n Namespace   : Go   ? Help   f Full   Enter Details   / Filter   s Sort   p Quick   m Metrics   w Columns"
 }

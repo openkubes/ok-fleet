@@ -89,6 +89,8 @@ class Terminal:
             data = b""
         if not data:
             return False
+        if self.light and (b"\x1b]11;?\x1b\\" in data or b"\x1b]11;?\x07" in data):
+            self.send(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
         self.stream.feed(data)
         return True
 
@@ -165,17 +167,23 @@ def widget():
             "spec": {"private": "fixture-payload-omitted"}}
 
 
-def pod_object(name, phase, request, limit, started):
+def listing(kind, items, version="v1"):
+    return {"kind": kind + "List", "apiVersion": version, "items": items}
+
+
+def pod_object(name, phase, request, limit, started, namespace="ops"):
     bounds = {"requests": {"cpu": request, "memory": "512Mi"}, "limits": {"memory": "1Gi"}}
     if limit is not None:
         bounds["limits"]["cpu"] = limit
-    return {"metadata": {"uid": "pod-" + name, "name": name, "namespace": "ops",
+    running = phase == "Running"
+    state = {"running": {"startedAt": started}} if running else {"waiting": {"reason": "Fixture"}}
+    return {"metadata": {"uid": "pod-" + name, "name": name, "namespace": namespace,
                          "creationTimestamp": started},
             "spec": {"nodeName": "node-one", "containers": [{"name": name, "resources": bounds}]},
             "status": {"phase": phase, "containerStatuses": [
-                {"name": name, "ready": True, "restartCount": 2 if name == "worker" else 0,
-                 "state": {"running": {"startedAt": started}}}],
-                "conditions": [{"type": "Ready", "status": "True"}]}}
+                {"name": name, "ready": running, "restartCount": 2 if name == "worker" else 0,
+                 "state": state}],
+                "conditions": [{"type": "Ready", "status": "True" if running else "False"}]}}
 
 
 def pod_metric(name, cpu, memory, sampled):
@@ -194,7 +202,20 @@ class Version(BaseHTTPRequestHandler):
         if target == "slow" and route == "version":
             self.server.slow_started.set()
             time.sleep(5.15)
-        pod = pod_object("worker", "Running", "500m", "1", self.server.started)
+        started = self.server.started
+        pod = pod_object("worker", "Running", "500m", "1", started)
+        ops_pods = [pod, pod_object("redis", "Running", "100m", "500m", started),
+                    pod_object("nginx", "Running", "100m", None, started),
+                    pod_object("queue-indexer-long-running-canary-74c9f8c56d-9rdvt", "Running", "100m", "500m", started),
+                    pod_object("stale-worker", "Running", "100m", "500m", started),
+                    pod_object("bootstrap-pending", "Pending", "100m", "500m", started),
+                    pod_object("cleanup-failed", "Failed", "100m", "500m", started)]
+        system_pods = [pod_object("coredns-689b67fb74-2xsm7", "Running", "100m", "500m", started, "kube-system")]
+        partial = pod_object("partial-api", "Running", "100m", "500m", started)
+        sidecar = pod_object("mesh-sidecar", "Running", "100m", "500m", started)
+        partial["spec"]["containers"].extend(sidecar["spec"]["containers"])
+        partial["status"]["containerStatuses"].extend(sidecar["status"]["containerStatuses"])
+        ops_pods.append(partial)
         node = {"metadata": {"uid": "node-one", "name": "node-one", "creationTimestamp": self.server.started},
                 "status": {"conditions": [{"type": "Ready", "status": "False" if target == "degraded" else "True"}],
                            "allocatable": {"cpu": "2", "memory": "8Gi"}}}
@@ -202,16 +223,40 @@ class Version(BaseHTTPRequestHandler):
             data = {"gitVersion": "v1.37.4+fixture"}
         elif route == "api/v1/nodes?limit=250":
             data = {"kind": "NodeList", "apiVersion": "v1", "items": [node]}
-        elif route == "apis/apps/v1/namespaces/ops/deployments?limit=250":
-            data = {"kind": "DeploymentList", "apiVersion": "apps/v1", "items": [
-                {"metadata": {"uid": "deployment-one", "name": "worker", "namespace": "ops", "generation": 2},
+        elif route == "api/v1/namespaces?limit=250":
+            if target == "restricted":
+                self.send_error(403)
+                return
+            data = listing("Namespace", [{"metadata": {"uid": "ns-" + name, "name": name},
+                                          "status": {"phase": "Active"}}
+                                         for name in ("ops", "kube-system", "analytics")])
+        elif route in ("apis/apps/v1/namespaces/ops/deployments?limit=250",
+                       "apis/apps/v1/namespaces/kube-system/deployments?limit=250"):
+            ns = route.split("/")[4]
+            data = listing("Deployment", [
+                {"metadata": {"uid": "deployment-" + ns, "name": "worker" if ns == "ops" else "coredns",
+                              "namespace": ns, "generation": 2},
                  "spec": {"replicas": 2}, "status": {"observedGeneration": 2, "availableReplicas": 2}}
-            ]}
+            ], "apps/v1")
         elif route == "api/v1/namespaces/ops/pods?limit=250":
-            data = {"kind": "PodList", "apiVersion": "v1", "items": [
-                pod, pod_object("redis", "Running", "100m", "500m", self.server.started),
-                pod_object("nginx", "Running", "100m", None, self.server.started),
-            ]}
+            data = listing("Pod", ops_pods)
+        elif route == "api/v1/namespaces/kube-system/pods?limit=250":
+            data = listing("Pod", system_pods)
+        elif route == "api/v1/namespaces/kube-system/services?limit=250":
+            data = listing("Service", [
+                {"metadata": {"uid": "dns-service", "name": "kube-dns", "namespace": "kube-system"},
+                 "spec": {"type": "ClusterIP", "clusterIP": "10.96.0.10", "ports": [{"port": 53, "protocol": "UDP"}]}}
+            ])
+        elif route.startswith("apis/networking.k8s.io/v1/namespaces/kube-system/ingresses"):
+            ingress = {"metadata": {"uid": "ingress-one", "name": "internal-console", "namespace": "kube-system"},
+                       "spec": {"ingressClassName": "internal", "rules": [{"host": "console.fixture.invalid"}]}}
+            if route.endswith("?limit=250"):
+                data = listing("Ingress", [ingress], "networking.k8s.io/v1")
+            elif route.endswith("/internal-console"):
+                data = {"kind": "Ingress", "apiVersion": "networking.k8s.io/v1", **ingress}
+            else:
+                self.send_error(404)
+                return
         elif route == "api/v1/namespaces/ops/pods/worker":
             data = {"kind": "Pod", "apiVersion": "v1", **pod}
         elif route == "apis/metrics.k8s.io/v1beta1/nodes?limit=250":
@@ -223,13 +268,17 @@ class Version(BaseHTTPRequestHandler):
                 pod_metric("worker", "980m", "950Mi", self.server.sampled),
                 pod_metric("redis", "25m", "120Mi", self.server.sampled),
                 pod_metric("nginx", "10m", "64Mi", self.server.sampled),
+                pod_metric("stale-worker", "75m", "64Mi", self.server.stale),
+                pod_metric("partial-api", "70m", "100Mi", self.server.sampled),
             ]}
         elif route == "apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker":
             data = {"kind": "PodMetrics", "apiVersion": "metrics.k8s.io/v1beta1",
                     **pod_metric("worker", "980m", "950Mi", self.server.sampled)}
         elif route == "api/v1/pods?limit=250":
-            self.send_error(403)
-            return
+            if target == "restricted":
+                self.send_error(403)
+                return
+            data = listing("Pod", ops_pods + system_pods)
         elif route == "apis/apiextensions.k8s.io/v1/customresourcedefinitions?limit=250":
             data = {"kind": "CustomResourceDefinitionList", "apiVersion": "apiextensions.k8s.io/v1",
                     "items": [crd()]}
@@ -252,6 +301,12 @@ class Version(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
             if target != "slow":
                 raise
+
+    def reject_method(self):
+        self.server.requests.append((self.command, self.path, False))
+        self.send_error(405)
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_CONNECT = do_HEAD = do_OPTIONS = reject_method
 
     def log_message(self, *_):
         pass
@@ -293,61 +348,111 @@ def capture(args, home, api):
     default_dir.mkdir()
     (default_dir / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
     source(default_dir, "config", origin + "/lab", "    token: fixture-lab", "lab-context", cluster="default-lab")
+    restricted = source(home, "restricted.yaml", origin + "/restricted", "    token: fixture-restricted", "restricted-context")
     before = inventory(home)
     esc, down, up = b"\x1b", b"\x1b[B", b"\x1b[A"
-    terminal = Terminal(args.binary, [], home, 128, 40, kubeconfigs=(lab, degraded))
-    try:
-        terminal.wait("Fleet overview", "lab/lab-context", "Observed CPU 25%", "MEM 50%", "Not connected")
-        assert len(api.requests) == 4 and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
-        terminal.capture(args.output, "01-fleet-weighted-utilization", args.font)
-        terminal.send(b"x")
-        terminal.wait("Resource explorer", "%C/R", "%M/L", "196%", "93%", "worker")
-        terminal.capture(args.output, "02-pod-operations-ratios", args.font)
+    terminal = Terminal(args.binary, [], home, 152, 40, kubeconfigs=(lab, degraded))
 
+    def go(t, alias):
+        t.send(b":" + alias.encode() + b"\r")
+
+    try:
+        terminal.wait("Resource explorer", "lab/lab-context", "ns ops", "%C/R", "%C/L", "%M/R", "%M/L",
+                      "196%!!", "93%!", "Pending", "Failed", "~75%", "N/A", "partial-api")
+        terminal.capture(args.output, "01-active-context-pods", args.font)
+        assert all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
+        terminal.send(b"o")
+        terminal.wait("Fleet overview", "Observed CPU 25%", "MEM 50%", "Not connected")
+        terminal.capture(args.output, "02-fleet-overview", args.font)
+
+        go(terminal, "po")
+        terminal.wait("Resource explorer", "%C/R", "196%")
         terminal.send(b"s")
-        terminal.wait("Sort column", "CPU/request", "d Direction")
+        terminal.wait("Sort column", "CPU/request", "d Toggles direction")
         terminal.send(b"d" + down * 8 + b"\r")
-        terminal.wait("Sort CPU/request DESC", "196%", "redis", "nginx")
+        terminal.wait("Sort CPU/request DESC", "%C/R ↓", "196%", "redis", "nginx")
         text = terminal.text()
         assert text.index("worker") < text.index("redis") < text.index("nginx"), text
-        terminal.capture(args.output, "03-numeric-sort-descending", args.font)
-
+        terminal.capture(args.output, "03-sort-utilization", args.font)
         terminal.send(b"p")
         terminal.wait("Quick filter", "CPU over request")
         terminal.send(down + b"\r")
         terminal.wait("Quick  CPU over request", "worker")
         assert "redis" not in terminal.text()
-        terminal.capture(args.output, "04-quick-filter-over-request", args.font)
+        terminal.capture(args.output, "04-quick-filter", args.font)
         terminal.send(b"m")
         terminal.wait("C REQ", "M LIMIT", "500m", "950Mi")
-        terminal.capture(args.output, "05-absolute-metrics-preset", args.font)
-
         terminal.send(b"\r")
-        terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%", "93%", "MEM limit")
-        terminal.capture(args.output, "06-container-metrics-and-limit-bars", args.font)
-
+        terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%!!", "93%!", "MEM limit")
+        terminal.capture(args.output, "05-container-utilization", args.font)
         terminal.send(esc)
-        terminal.wait("PODS", "worker")
+        terminal.wait("PODS", "Sort CPU/request DESC")
+
+        go(terminal, "ns")
+        terminal.wait("Namespace selector", "All Namespaces", "kube-system", "analytics")
+        terminal.capture(args.output, "06-namespace-selector", args.font)
+        terminal.send(b"system")
+        terminal.wait("Find  system", "kube-system")
+        assert "analytics" not in terminal.text()
+        terminal.send(b"\r")
+        # Clear the Pods quick filter before checking the new namespace inventory.
+        terminal.wait("Resource explorer", "ns kube-system", "No objects match")
+        terminal.send(b"p")
+        terminal.wait("Quick filter", "Clear quick filter")
+        terminal.send(up + b"\r")
+        terminal.wait("coredns-689b67fb74-2xsm7", "API route unavailable")
+
+        go(terminal, "svc")
+        terminal.wait("Services", "ns kube-system", "kube-dns")
+        go(terminal, "deploy")
+        terminal.wait("Deployments", "ns kube-system", "coredns")
+        go(terminal, "no")
+        terminal.wait("Nodes", "cluster-wide", "node-one")
+        go(terminal, "ing")
+        terminal.wait("Ingresses", "ns kube-system", "internal-console")
+        terminal.send(b"\r")
+        terminal.wait("DETAILS  ·  internal-console", "console.fixture.invalid")
+        terminal.send(b"f")
+        terminal.wait("READ ONLY", "ns kube-system", "Ingresses")
+        terminal.capture(args.output, "07-ingress-fullscreen", args.font)
+
+        go(terminal, "crd")
+        terminal.wait("CRDs", "cluster-wide", "widgets.fleet.example.test")
+        go(terminal, "ns")
+        terminal.wait("Namespace selector", "All Namespaces", "kube-system")
+        terminal.send(b"all")
+        terminal.wait("Find  all", "All Namespaces")
+        terminal.send(b"\r")
+        terminal.wait("all namespaces", "coredns-689b67fb74-2xsm7")
+        terminal.capture(args.output, "08-all-namespaces", args.font)
+
         terminal.send(b"c")
         terminal.wait("Context explorer", "CURRENT", "Not connected", "Same context name", "Enter Connect")
-        terminal.capture(args.output, "07-duplicate-contexts", args.font)
-        assert len(api.requests) == 8 and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
+        terminal.capture(args.output, "09-duplicate-contexts", args.font)
+        assert all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
+        switch_at = len(api.requests)
         terminal.send(up + b"\r")
         terminal.wait("Target health", "degraded/lab-context", "API responded", "Nodes  ·  0/1 ready", "Degraded")
-        terminal.capture(args.output, "08-switch-to-degraded-target", args.font)
-        terminal.send(b"f")
-        terminal.wait("degraded/lab-context", "READ ONLY", "TARGET HEALTH")
-        terminal.capture(args.output, "09-fullscreen-target-health", args.font)
+        terminal.capture(args.output, "10-degraded-target", args.font)
     finally:
         terminal.close()
 
-    assert len(api.requests) == 12, api.requests
-    assert all(path.startswith("/degraded/") for _, path, _ in api.requests[8:]), api.requests
     switch_requests = list(api.requests)
+    assert any(path == "/degraded/version" for _, path, _ in switch_requests[switch_at:]), switch_requests
+    required_requests = (
+        "/lab/api/v1/namespaces?limit=250",
+        "/lab/api/v1/pods?limit=250",
+        "/lab/api/v1/namespaces/kube-system/services?limit=250",
+        "/lab/apis/apps/v1/namespaces/kube-system/deployments?limit=250",
+        "/lab/apis/networking.k8s.io/v1/namespaces/kube-system/ingresses/internal-console",
+        "/lab/apis/apiextensions.k8s.io/v1/customresourcedefinitions?limit=250",
+        "/lab/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker",
+    )
+    assert all(path in {req[1] for req in switch_requests} for path in required_requests), switch_requests
 
     cases = (
-        ("default-home", [], (), ("default-lab/lab-context", "Observed CPU 25%"), 4),
-        ("flag-overrides-environment", ["--kubeconfig", str(lab)], (degraded,), ("lab/lab-context", "Observed CPU 25%"), 4),
+        ("default-home", [], (), ("default-lab/lab-context", "196%!!"), 6),
+        ("flag-overrides-environment", ["--kubeconfig", str(lab)], (degraded,), ("lab/lab-context", "196%!!"), 6),
         ("directory-only", ["--directory", str(default_dir)], (degraded,), ("No current context declared", "Not connected"), 0),
     )
     source_checks = {}
@@ -356,14 +461,51 @@ def capture(args, home, api):
         terminal = Terminal(args.binary, flags, home, 128, 40, kubeconfigs=env)
         try:
             terminal.wait(*expected)
+            if count:
+                terminal.send(b"o")
+                terminal.wait("Fleet overview", "Observed CPU 25%")
         finally:
             terminal.close()
         assert len(api.requests) == count and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
         source_checks[label] = list(api.requests)
 
+    api.requests.clear()
+    terminal = Terminal(args.binary, ["--kubeconfig", str(restricted)], home, 60, 22, monochrome=True)
+    try:
+        terminal.wait("Resource explorer", "ns ops", "%C/R", "%M/L", "196%!!")
+        terminal.capture(args.output, "11-narrow-monochrome-pods", args.font)
+        go(terminal, "ns")
+        terminal.wait("Namespace selector", "Forbidden", "All Namespaces")
+        terminal.send(b"kube-system")
+        terminal.wait("Use namespace kube-system")
+        terminal.send(b"\r")
+        terminal.wait("ns kube-system", "coredns")
+        terminal.capture(args.output, "12-namespace-rbac-fallback", args.font)
+        go(terminal, "ns")
+        terminal.wait("Namespace selector", "Forbidden", "All Namespaces")
+        terminal.send(b"\r")
+        terminal.wait("all namespaces", "Forbidden")
+    finally:
+        terminal.close()
+    source_checks["rbac-restricted"] = list(api.requests)
+
+    api.requests.clear()
+    terminal = Terminal(args.binary, [], home, 80, 24, light=True, kubeconfigs=(lab, degraded))
+    try:
+        terminal.wait("Resource explorer", "%C/R", "%M/L", "196%!!", "▶ PODS")
+        terminal.send(b"\t")
+        terminal.wait("▶ FLEET", "196%!!")
+        terminal.capture(args.output, "13-sidebar-focus-light", args.font)
+        terminal.send(b"f")
+        terminal.wait("▶ PODS", "READ ONLY", "ns ops", "%M/L")
+        assert "▶ FLEET" not in terminal.text()
+        terminal.capture(args.output, "14-pods-fullscreen-light", args.font)
+    finally:
+        terminal.close()
+    source_checks["sidebar-and-fullscreen"] = list(api.requests)
+
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
     api.requests[:] = switch_requests+[request for requests in source_checks.values() for request in requests]
-    assert any(path.endswith("/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker") for _, path, _ in api.requests)
     for method, path, correct in api.requests:
         assert method == "GET" and correct, (method, path)
     (args.output / "terminal-checks.json").write_text(json.dumps({
@@ -371,10 +513,11 @@ def capture(args, home, api):
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
         "fixture_origin": origin, "startup_context_source": "lab.yaml",
-        "first_switch_request_index": 8, "source_check_request_counts": {
+        "first_switch_request_index": switch_at, "source_check_request_counts": {
             name: len(requests) for name, requests in source_checks.items()
         },
-        "dimensions": ["128x40 dark"], "dashboard_cpu": "25%", "dashboard_memory": "50%",
+        "dimensions": ["152x40 dark", "128x40 dark", "80x24 light", "60x22 monochrome"],
+        "dashboard_cpu": "25%", "dashboard_memory": "50%",
         "pod_cpu_request": "196%", "pod_memory_limit": "93%",
     }, indent=2) + "\n", encoding="utf-8")
 
@@ -402,6 +545,7 @@ def main():
             now = datetime.now(timezone.utc)
             api.sampled = now.isoformat(timespec="seconds")
             api.started = (now - timedelta(minutes=5)).isoformat(timespec="seconds")
+            api.stale = (now - timedelta(seconds=75)).isoformat(timespec="seconds")
             api.slow_started = threading.Event()
             thread = threading.Thread(target=api.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()

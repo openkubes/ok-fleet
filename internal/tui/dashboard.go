@@ -12,6 +12,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
 	"github.com/openkubes/ok-fleet/internal/metrics"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 func targetName(e fleet.Entry) string {
@@ -58,34 +59,60 @@ func age(now, stamp time.Time) string {
 }
 
 func (m *Model) cols() (sidebar, body int) {
-	if m.full || m.width < 42 {
+	if m.full || m.width < 68 {
 		return 0, m.width
 	}
-	sidebar = min(25, max(16, m.width/5))
+	sidebar = min(26, max(17, m.width/6))
 	return sidebar, m.width - sidebar - 3
 }
 
-func (m *Model) breadcrumb() string {
+func (m *Model) sidebarFocused() bool {
+	left, _ := m.cols()
+	return left > 0 && m.sidebar
+}
+
+func (m *Model) identity() (target, scope, view string) {
 	if len(m.fleetRows) == 0 {
-		return "Target  —"
+		return "—", "—", "Overview"
 	}
 	e := m.fleetRows[m.active]
-	target := safe(e.Cluster + "/" + e.ID.Context)
-	scope := " · ns " + fit(safe(e.Namespace), max(8, m.width/4))
-	view := " · Overview"
-	if m.detail {
-		view = " · Health"
+	target = safe(e.Cluster + "/" + e.ID.Context)
+	if e.Duplicate || e.Cluster == "default" && e.ID.Context == "default" {
+		file := filepath.Base(e.ID.Source)
+		label := strings.TrimSuffix(file, filepath.Ext(file))
+		if len(e.Aliases) != 0 {
+			label = e.Aliases[0]
+		}
+		target = safe(label) + " · " + target
 	}
-	if m.browser != nil {
-		view = " · " + fit(safe(m.browser.collection.Label()), max(8, m.width/4))
-		scope = " · " + fit(safe(m.resourceScopeLabel()), max(12, m.width/3))
+	scope = scopeLabel(m.selectedScope())
+	view = "Overview"
+	switch {
+	case m.screen == namespaces:
+		view = "Namespaces"
+	case m.browser != nil:
+		view = safe(m.browser.collection.Label())
+		scope = safe(m.resourceScopeLabel())
+	case m.detail:
+		view = "Health"
 	}
-	return "Target  " + fit(target, m.width-8-ansi.StringWidth(scope+view)) + scope + view
+	return target, scope, view
+}
+
+func (m *Model) breadcrumb() string {
+	target, scope, view := m.identity()
+	suffix := " · " + fit(scope, max(8, m.width/3)) + " · " + fit(view, max(8, m.width/4))
+	return "Target  " + fit(target, m.width-8-ansi.StringWidth(suffix)) + suffix
 }
 
 func (m *Model) dashboardLines() []string {
 	leftWidth, bodyWidth := m.cols()
-	height := max(1, m.panelHeight()-2)
+	heading := []string{m.breadcrumb()}
+	if m.width < 68 && len(m.fleetRows) != 0 {
+		target, scope, view := m.identity()
+		heading = []string{"Target  " + target, view + " · " + scope}
+	}
+	height := max(1, m.panelHeight()-len(heading))
 	now := m.now()
 	var body []string
 	switch {
@@ -104,7 +131,7 @@ func (m *Model) dashboardLines() []string {
 	default:
 		body = m.overview(bodyWidth, height, now)
 	}
-	lines := []string{m.breadcrumb(), ""}
+	lines := heading
 	if leftWidth == 0 {
 		return append(lines, body[:min(len(body), height)]...)
 	}
@@ -124,11 +151,11 @@ func (m *Model) dashboardLines() []string {
 
 func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 	title := m.muted("FLEET")
-	if m.sidebar {
-		title = m.accent("FLEET  [focus]")
+	if m.sidebarFocused() {
+		title = m.accent("▶ FLEET")
 	}
-	out := []string{title, ""}
-	count := max(1, (height-2)/2)
+	out := []string{title}
+	count := max(1, (height-1)/2)
 	start, end := selectedRange(m.active, len(m.fleetRows), count)
 	for i := start; i < end; i++ {
 		e := m.fleetRows[i]
@@ -148,7 +175,21 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 		case monitored:
 			status = string(s.Latest.Health(now))
 		}
-		out = append(out, fit(prefix+name, width), m.muted("  "+status))
+		tone := resource.Neutral
+		if monitored {
+			switch s.Latest.Health(now) {
+			case app.Healthy:
+				tone = resource.Healthy
+			case app.Degraded:
+				tone = resource.Degraded
+			case app.Partial:
+				tone = resource.Pending
+			}
+			if !s.Latest.Observed.IsZero() && s.Latest.Summary.Connection.State != kube.Responded {
+				tone = resource.Failed
+			}
+		}
+		out = append(out, fit(prefix+name, width), "  "+m.conditionStyle(tone, safe(status)))
 	}
 	return out
 }
@@ -159,10 +200,7 @@ func selectedRange(active, length, count int) (int, int) {
 }
 
 func (m *Model) overview(width, height int, now time.Time) []string {
-	head := m.accent("FLEET HEALTH")
-	if m.sidebar && !m.full {
-		head = m.muted("FLEET HEALTH")
-	}
+	head := m.focusTitle("FLEET HEALTH")
 	out := []string{head, m.muted(fmt.Sprintf("%d monitored  ·  %d discovered", m.monitor.Count(), len(m.fleetRows)))}
 	var fleetMetrics metrics.NodeReport
 	fleetMetrics.Complete = true
@@ -246,7 +284,7 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 	e := m.fleetRows[m.active]
 	s, monitored := m.monitor.Status(e.ID)
 	out := []string{
-		m.accent("TARGET HEALTH"), "",
+		m.focusTitle("TARGET HEALTH"), "",
 		"Context  " + safe(e.ID.Context),
 		"Cluster  " + safe(e.Cluster),
 		"Source   " + safe(e.ID.Source),

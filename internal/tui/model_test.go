@@ -17,6 +17,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/metrics"
 	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
 )
@@ -36,6 +37,8 @@ func contextServer(t *testing.T, token string) (*httptest.Server, *atomic.Int32)
 		switch {
 		case strings.Contains(r.URL.Path, "metrics.k8s.io"):
 			w.WriteHeader(http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/pods"):
+			fmt.Fprint(w, `{"apiVersion":"v1","kind":"PodList","items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/nodes"):
 			fmt.Fprint(w, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/deployments"):
@@ -97,8 +100,14 @@ func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
 	if poll == nil || currentCalls.Load()+otherCalls.Load()+looseCalls.Load() != 0 {
 		t.Fatal("client setup made a request or failed to schedule the current context")
 	}
-	m.Update(poll())
-	if currentCalls.Load() != 4 || otherCalls.Load()+looseCalls.Load() != 0 {
+	batch, ok := poll().(tea.BatchMsg)
+	if !ok || m.browser == nil || m.browser.collection.Kind != resource.Pods {
+		t.Fatal("startup did not schedule the Pod list alongside fleet health")
+	}
+	for _, work := range batch {
+		m.Update(work())
+	}
+	if currentCalls.Load() != 5 || otherCalls.Load()+looseCalls.Load() != 0 {
 		t.Fatal("startup should check only the configured current context")
 	}
 	m.Update(tea.WindowSizeMsg{Width: 105, Height: 25})
@@ -128,11 +137,11 @@ func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
 	}
 	_, poll = m.Update(connect())
 	m.Update(poll())
-	if currentCalls.Load() != 4 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
+	if currentCalls.Load() != 5 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
 		t.Fatal("switching contacted an unrelated source or used the wrong context")
 	}
 	result := ansi.Strip(m.View().Content)
-	if !strings.Contains(result, "API responded") || !strings.Contains(result, "a-other.yaml") {
+	if !strings.Contains(result, "API responded") || !strings.Contains(result, "Target  a-other · c/edge") {
 		t.Fatalf("unexpected selected target health: %s", result)
 	}
 	m.Update(key('c'))
@@ -143,7 +152,7 @@ func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
 	_, connect = m.Update(rescan())
 	_, poll = m.Update(connect())
 	m.Update(poll())
-	if currentCalls.Load() != 8 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
+	if currentCalls.Load() != 9 || otherCalls.Load() != 4 || looseCalls.Load() != 0 {
 		t.Fatal("rescan should reconnect only to the configured current context")
 	}
 	for path, want := range baseline {
@@ -228,5 +237,101 @@ func TestNarrowTableKeepsNameWhileColumnsScroll(t *testing.T) {
 	last, more := visibleColumns(columns, 34, 3)
 	if more || len(last) != 2 || last[0].id != query.Name || last[1].id != query.MemByLimit {
 		t.Fatalf("name or final metric column lost after scrolling: %+v", last)
+	}
+}
+
+func TestNamespaceSelectionAndScopePerContext(t *testing.T) {
+	m := New(t.Context(), nil, "Fixture fleet")
+	first := fleet.Entry{ID: fleet.ID{Source: "/west", Context: "shared"}, Namespace: "ops"}
+	second := fleet.Entry{ID: fleet.ID{Source: "/east", Context: "shared"}, Namespace: "data"}
+	m.loading, m.fleetRows = false, []fleet.Entry{first, second}
+	m.openResource(resource.Collection{Kind: resource.Pods})
+	if m.browser.scope.Namespace != "ops" {
+		t.Fatal("initial scope should come from kubeconfig")
+	}
+	p := &namespacePicker{target: first.ID, cancel: func() {}, loading: true}
+	m.namespacePicker, m.screen = p, namespaces
+	reply := namespacesLoaded{picker: p, inventory: kube.Inventory{State: kube.Responded, Objects: []resource.Object{
+		{Key: resource.Key{Name: "ops"}}, {Key: resource.Key{Name: "kube-system"}}, {Key: resource.Key{Name: "kube-public"}},
+	}}}
+	m.applyNamespaces(reply)
+	p.input.SetValue("system")
+	p.selected = 0
+	if got := p.choices(); len(got) != 1 || got[0].name != "kube-system" {
+		t.Fatalf("unexpected namespace search: %#v", got)
+	}
+	m.namespaceKey(key(tea.KeyEnter))
+	for _, kind := range []resource.Kind{resource.Services, resource.Nodes, resource.Ingresses} {
+		m.openResource(resource.Collection{Kind: kind})
+		if m.browser.scope.Namespace != "kube-system" {
+			t.Fatalf("selected namespace lost in %s", kind)
+		}
+	}
+	m.applyNamespaces(reply)
+	if m.namespacePicker != nil {
+		t.Fatal("late namespace reply affected the resource view")
+	}
+	m.selectID(second.ID)
+	m.setDefaultScope()
+	if m.browser.scope.Namespace != "data" {
+		t.Fatal("namespace leaked from the other file identity")
+	}
+	m.selectID(first.ID)
+	m.setDefaultScope()
+	if m.browser.scope.Namespace != "kube-system" {
+		t.Fatal("manual scope did not survive context switching")
+	}
+
+	p = &namespacePicker{target: first.ID, cancel: func() {}, inventory: kube.Inventory{State: kube.Forbidden}}
+	m.namespacePicker, m.screen = p, namespaces
+	p.input.SetValue("known-namespace")
+	if got := p.choices(); len(got) != 1 || got[0].name != "known-namespace" {
+		t.Fatalf("RBAC fallback could not select known namespace: %#v", got)
+	}
+	m.openResource(resource.Collection{Kind: resource.Nodes})
+	p.input.SetValue("")
+	m.namespaceKey(key(tea.KeyEnter))
+	if m.browser.collection.Kind != resource.Pods || m.browser.scope.Namespace != "" || m.selectedScope().Namespace != "" {
+		t.Fatalf("All Namespaces from Nodes did not open a cluster-wide Pod list: %v, %q",
+			m.browser.collection.Kind, m.browser.scope.Namespace)
+	}
+}
+
+func TestAdaptiveColumnsAndUnroundedUtilization(t *testing.T) {
+	m := New(t.Context(), nil, "Fixture fleet")
+	m.SetUtilizationThresholds(90, 100)
+	long := "inventory-indexer-blue-canary-1234567890"
+	m.browser = &resourceView{
+		collection: resource.Collection{Kind: resource.Pods}, scope: resource.Scope{Namespace: "kube-system"},
+		table: []query.Row{{Object: resource.Object{Key: resource.Key{Name: long}}}},
+	}
+	for _, width := range []int{45, 54, 100, 145} {
+		cols, _ := visibleColumns(m.tableColumns(width), width, 0)
+		if width == 145 && cols[0].width < len(long) {
+			t.Fatal("wide layout unnecessarily truncates the longest pod name")
+		}
+		count := 0
+		for _, col := range cols {
+			if requiredRatio(col.id) {
+				count++
+			}
+		}
+		if count != 4 {
+			t.Fatalf("%d ratio columns visible at width %d: %+v", count, width, cols)
+		}
+	}
+	for _, tc := range []struct {
+		raw  string
+		want resource.Condition
+	}{{"89.99", resource.Neutral}, {"90", resource.Degraded}, {"100", resource.Failed}} {
+		_, got := m.utilization(metrics.Quantity(tc.raw, metrics.Missing))
+		if got != tc.want {
+			t.Fatalf("threshold for %s = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+	stale := metrics.Quantity("110", metrics.Missing)
+	stale.State = metrics.Stale
+	if text, condition := m.utilization(stale); text != "~110%" || condition != resource.Neutral {
+		t.Fatalf("stale ratio used the current threshold: %q, %v", text, condition)
 	}
 }

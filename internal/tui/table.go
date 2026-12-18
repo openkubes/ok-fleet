@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/openkubes/ok-fleet/internal/kube"
 	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
@@ -40,7 +41,7 @@ func (m *Model) rebuildTable() {
 
 func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	b := m.browser
-	if b.inside || b.editNamespace {
+	if b.inside {
 		return nil, false
 	}
 	key := msg.String()
@@ -97,8 +98,20 @@ func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return b.filter.Focus(), true
 	case "s":
 		b.menu, b.menuIndex = sortMenu, 0
+		for i, col := range query.Columns(b.collection.Kind) {
+			if col == b.options.Sort {
+				b.menuIndex = i
+				break
+			}
+		}
 	case "p":
 		b.menu, b.menuIndex = quickMenu, 0
+		for i, quick := range m.quickChoices() {
+			if quick == b.options.Quick {
+				b.menuIndex = i
+				break
+			}
+		}
 	case "w":
 		b.menu, b.menuIndex = columnsMenu, 0
 	case "left", "right":
@@ -108,7 +121,7 @@ func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		if key == "left" {
 			b.columnOffset = max(0, b.columnOffset-1)
 		} else if more {
-			b.columnOffset++
+			b.columnOffset = min(b.columnOffset+1, max(0, len(all)-2))
 		}
 	case "m":
 		if b.collection.Kind == resource.Pods {
@@ -129,7 +142,20 @@ func (m *Model) quickChoices() []query.Quick {
 }
 
 func (m *Model) columnChoices() []query.Column {
-	return query.Columns(m.browser.collection.Kind)[1:]
+	var choices []query.Column
+	for _, col := range query.Columns(m.browser.collection.Kind)[1:] {
+		if !requiredRatio(col) {
+			choices = append(choices, col)
+		}
+	}
+	return choices
+}
+
+func (m *Model) sortArrow() string {
+	if m.browser.options.Descending {
+		return "↓"
+	}
+	return "↑"
 }
 
 func (m *Model) tableChoices() []string {
@@ -140,7 +166,7 @@ func (m *Model) tableChoices() []string {
 		for _, col := range query.Columns(b.collection.Kind) {
 			prefix := "  "
 			if col == b.options.Sort {
-				prefix = "• "
+				prefix = m.sortArrow() + " "
 			}
 			choices = append(choices, prefix+string(col))
 		}
@@ -195,14 +221,21 @@ func (m *Model) tableSummary(width int) []string {
 	if b.options.Descending {
 		direction = "DESC"
 	}
-	out := []string{m.muted(fmt.Sprintf("Sort %s %s", b.options.Sort, direction))}
+	summary := fmt.Sprintf("%d/%d  ·  Sort %s %s", len(b.table), len(b.inventory.Objects), b.options.Sort, direction)
+	if b.options.Quick != query.None {
+		quick := "Quick  " + string(b.options.Quick)
+		if ansi.StringWidth(summary+"  ·  "+quick) <= width && b.options.Text == "" && !b.filter.Focused() {
+			summary += "  ·  " + quick
+		}
+	}
+	out := []string{m.muted(summary)}
 	if b.filter.Focused() {
 		b.filter.SetWidth(max(1, width-11))
 		out = append(out, b.filter.View())
 	} else if b.options.Text != "" {
 		out = append(out, "Filter "+safe(b.options.Text))
 	}
-	if b.options.Quick != query.None {
+	if b.options.Quick != query.None && !strings.Contains(summary, "Quick  ") {
 		out = append(out, "Quick  "+string(b.options.Quick))
 	}
 	var state string
@@ -227,7 +260,7 @@ func metricState(state string, partial bool) string {
 	case state == "":
 		return ""
 	case state == string(kube.Responded) && !partial:
-		return "Metrics  ·  60s freshness  ·  ~ stale"
+		return "Metrics  ·  ~ stale  ·  N/A unavailable  ·  partial incomplete"
 	case state == string(kube.Responded):
 		return "Metrics  ·  partial response"
 	case partial:
@@ -243,73 +276,27 @@ type tableColumn struct {
 	width int
 }
 
-func (m *Model) tableColumns(width int) []tableColumn {
-	b := m.browser
-	nameWidth, nsWidth := max(12, width/2), max(8, width/5)
-	var cols []tableColumn
-	switch b.collection.Kind {
-	case resource.Pods:
-		if width >= 90 {
-			cols = []tableColumn{{query.Namespace, "NS", 10}, {query.Name, "NAME", 14}}
-			if b.absolute {
-				cols = append(cols, tableColumn{query.CPU, "CPU", 8}, tableColumn{query.CPURequest, "C REQ", 8},
-					tableColumn{query.CPULimit, "C LIMIT", 8}, tableColumn{query.Memory, "MEM", 8},
-					tableColumn{query.MemRequest, "M REQ", 8}, tableColumn{query.MemLimit, "M LIMIT", 8})
-			} else {
-				cols = append(cols, tableColumn{query.Ready, "RDY", 5}, tableColumn{query.Status, "STATUS", 9},
-					tableColumn{query.Restarts, "RST", 4}, tableColumn{query.CPU, "CPU", 7},
-					tableColumn{query.CPUByReq, "%C/R", 8}, tableColumn{query.CPUByLimit, "%C/L", 8},
-					tableColumn{query.Memory, "MEM", 7}, tableColumn{query.MemByReq, "%M/R", 8},
-					tableColumn{query.MemByLimit, "%M/L", 8})
-			}
-		} else if !b.absolute {
-			cols = []tableColumn{{query.Namespace, "NS", 8}, {query.Name, "NAME", 12}, {query.CPU, "CPU", 7},
-				{query.CPUByReq, "%C/R", 8}, {query.CPUByLimit, "%C/L", 8}, {query.Memory, "MEM", 7},
-				{query.MemByReq, "%M/R", 8}, {query.MemByLimit, "%M/L", 8}}
-		} else {
-			cols = []tableColumn{{query.Name, "NAME", 13}, {query.CPU, "CPU", 8}, {query.CPURequest, "C REQ", 8},
-				{query.CPULimit, "C LIMIT", 8}, {query.Memory, "MEM", 8}, {query.MemRequest, "M REQ", 8},
-				{query.MemLimit, "M LIMIT", 8}}
-		}
-	case resource.Nodes:
-		cols = []tableColumn{{query.Name, "NAME", max(10, width-36)}, {query.Status, "STATUS", 10},
-			{query.NodeCPU, "CPU/ALLOC", 12}, {query.NodeMemory, "MEM/ALLOC", 11}}
-	default:
-		cols = []tableColumn{{query.Name, "NAME", nameWidth}, {query.Namespace, "NAMESPACE", nsWidth}, {query.Status, "STATUS", 18}}
+// fitName spends spare viewport width on the identifying column after the
+// visible data columns have received their minimum widths.
+func fitName(cols []tableColumn, width, offset, observed int) {
+	visible, _ := visibleColumns(cols, width, offset)
+	spare := width - 3
+	for _, col := range visible {
+		spare -= col.width
 	}
-	var visible []tableColumn
-	for _, c := range cols {
-		if !b.hidden[c.id] {
-			visible = append(visible, c)
+	for i, col := range cols {
+		if col.id == query.Name {
+			cols[i].width = max(1, col.width+min(max(0, spare), max(0, observed+1-col.width)))
+			return
 		}
 	}
-	return visible
 }
 
-func tableValue(r query.Row, c query.Column) string {
-	switch c {
-	case query.Name:
-		return r.Name
-	case query.Namespace:
-		return r.Namespace
-	case query.Status:
-		return r.Status
-	case query.Restarts:
-		return fmt.Sprint(r.Restarts)
-	case query.Ready:
-		for _, f := range r.Fields {
-			if f.Label == "Ready" {
-				return f.Value
-			}
-		}
-		return "—"
-	case query.CPU, query.CPURequest, query.CPULimit:
-		return r.Number(c).CPU()
-	case query.Memory, query.MemRequest, query.MemLimit:
-		return r.Number(c).Memory()
-	default:
-		return r.Number(c).Percent()
+func tableCell(label string, width int) string {
+	if width < 2 {
+		return cell(label, width)
 	}
+	return cell(label, width-1) + " "
 }
 
 func (m *Model) tableLines(width, height int) []string {
@@ -317,20 +304,30 @@ func (m *Model) tableLines(width, height int) []string {
 	cols, _ := visibleColumns(m.tableColumns(width), width, b.columnOffset)
 	header := "   "
 	for _, col := range cols {
-		header += cell(col.label, col.width)
+		label := col.label
+		if col.id == b.options.Sort {
+			label += " " + m.sortArrow()
+		}
+		header += tableCell(label, col.width)
 	}
 	out := []string{m.muted(header)}
 	start, end := selectedRange(b.selected, len(b.table), max(1, height-1))
 	for i := start; i < end; i++ {
 		var line strings.Builder
 		for _, col := range cols {
-			line.WriteString(cell(tableValue(b.table[i], col.id), col.width))
+			line.WriteString(m.resourceCell(b.table[i], col))
 		}
+		cursor := " "
 		if i == b.selected {
-			out = append(out, m.accent(" › "+line.String()))
-		} else {
-			out = append(out, "   "+line.String())
+			cursor = m.accent("›")
+			if m.sidebarFocused() {
+				cursor = m.muted("›")
+			}
 		}
+		condition := b.table[i].Condition
+		marker := m.conditionStyle(condition, conditionGlyph(condition))
+		out = append(out, cursor+marker+" "+line.String())
+
 	}
 	return out
 }

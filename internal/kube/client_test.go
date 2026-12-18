@@ -97,6 +97,10 @@ func TestExplorerGuardExactResources(t *testing.T) {
 	for _, path := range []string{
 		"/p/api/v1/namespaces/ops/secrets", "/p/api/v1/namespaces/ops/pods/demo/log",
 		"/p/api/v1/namespaces/ops/pods/demo/exec", "/p/api/v1/namespaces/ops/pods/demo/status",
+		"/p/api/v1/namespaces/ops/pods/demo/portforward",
+		"/p/apis/networking.k8s.io/v1/namespaces/ops/ingresses/demo/status",
+		"/p/apis/networking.k8s.io/v1/ingresses/demo",
+		"/p/apis/networking.k8s.io/v1/networkpolicies",
 		"/p/apis/fleet.example.test/v2/namespaces/ops/widgets", "/wrong/api/v1/pods",
 		"/p/apis/fleet.example.test/v1/widgets/demo", "/p/apis/rbac.authorization.k8s.io/v1/clusterroles",
 	} {
@@ -106,6 +110,9 @@ func TestExplorerGuardExactResources(t *testing.T) {
 	}
 	if !r.inventoryRoute("/p/api/v1/pods", "limit=250") || !r.inventoryRoute("/p/api/v1/namespaces/ops/pods/demo", "") ||
 		!r.inventoryRoute("/p/apis/fleet.example.test/v1", "") ||
+		!r.inventoryRoute("/p/api/v1/namespaces", "limit=250") ||
+		!r.inventoryRoute("/p/apis/networking.k8s.io/v1/ingresses", "limit=250") ||
+		!r.inventoryRoute("/p/apis/networking.k8s.io/v1/namespaces/ops/ingresses/demo", "") ||
 		r.inventoryRoute("/p/api/v1/namespaces/ops/pods/demo", "limit=250") {
 		t.Fatal("list, scoped detail or discovery policy did not match contract")
 	}

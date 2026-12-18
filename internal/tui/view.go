@@ -2,12 +2,14 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 func safe(s string) string {
@@ -53,6 +55,43 @@ func (m *Model) muted(s string) string {
 	return lipgloss.NewStyle().Foreground(color).Render(s)
 }
 
+func (m *Model) focusTitle(label string) string {
+	if m.sidebarFocused() {
+		return m.muted(label)
+	}
+	return m.accent("▶ " + label)
+}
+
+func (m *Model) conditionStyle(condition resource.Condition, s string) string {
+	var shade color.Color
+	switch condition {
+	case resource.Healthy:
+		shade = lipgloss.LightDark(m.dark)(lipgloss.Color("#116329"), lipgloss.Color("#4ade80"))
+	case resource.Degraded, resource.Pending:
+		shade = lipgloss.LightDark(m.dark)(lipgloss.Color("#8a4b08"), lipgloss.Color("#fbbf24"))
+	case resource.Failed:
+		shade = lipgloss.LightDark(m.dark)(lipgloss.Color("#b42318"), lipgloss.Color("#fb7185"))
+	default:
+		return s
+	}
+	return lipgloss.NewStyle().Foreground(shade).Bold(true).Render(s)
+}
+
+func conditionGlyph(condition resource.Condition) string {
+	switch condition {
+	case resource.Healthy:
+		return "✓"
+	case resource.Degraded:
+		return "!"
+	case resource.Pending:
+		return "…"
+	case resource.Failed:
+		return "×"
+	default:
+		return " "
+	}
+}
+
 func (m *Model) title() string {
 	title := "Context explorer"
 	switch m.screen {
@@ -66,6 +105,8 @@ func (m *Model) title() string {
 		}
 	case palette:
 		title = "Command palette"
+	case namespaces:
+		title = "Namespace selector"
 	case issues:
 		title = "Discovery issues"
 	case help:
@@ -85,6 +126,8 @@ func (m *Model) View() tea.View {
 		lines = append(lines, m.paletteLines()...)
 	} else if m.screen == explorer {
 		lines = append(lines, m.explorerLines()...)
+	} else if m.screen == namespaces {
+		lines = append(lines, m.namespaceLines()...)
 	} else {
 		panel := m.panelLines()
 		start := min(m.scroll, max(0, len(panel)-m.panelHeight()))
@@ -105,7 +148,7 @@ func (m *Model) View() tea.View {
 func (m *Model) panelHeight() int { return max(1, m.height-3) }
 
 func (m *Model) explorerLines() []string {
-	lines := []string{m.filter.View(), ""}
+	lines := []string{m.breadcrumb(), m.filter.View(), ""}
 	switch {
 	case m.loading:
 		return append(lines, "Discovering kubeconfig sources…")
@@ -201,15 +244,22 @@ func (m *Model) panelLines() []string {
 			body = append(body, s)
 		}
 	case help:
-		body = []string{
-			"/  Search contexts by alias, name, cluster, or source",
-			"Tab  Move focus between the fleet sidebar and content",
-			"c  Context explorer    o  Fleet overview    :  Command palette",
-			"f  Toggle fullscreen    r  Retry the selected target",
-			"↑ ↓  Select a context or scroll details",
-			"Enter  Connect to the selected context and show health",
-			"r  Rescan kubeconfig sources in the context explorer",
-			"i  List discovery issues", "Esc  Back", "q  Quit",
+		body = []string{m.breadcrumb(), "",
+			"Tab  Focus fleet or content    f  Fullscreen    o  Fleet overview",
+			":ns or n  Select a namespace    c  Contexts    x  Pods",
+			":po  Pods    :svc  Services    :deploy  Deployments    :no  Nodes",
+			":ing  Ingresses    :crd  CRDs",
+			"↑ ↓  Select or scroll     Enter  Open    r  Refresh    Esc  Back    q  Quit",
+		}
+		if m.browser != nil {
+			body = append(body, "",
+				"/  Filter rows    s  Sort    d  Flip direction in sort menu    p  Quick filters",
+				"m  Pod metrics preset    w  Columns    ← →  Scroll columns",
+				"[ ]  Resource type, container or served CRD version    v  Open allowed CRD instances",
+				"Status   ✓ healthy   ! degraded   … pending   × failed",
+				"Ratios   ! warning   !! critical   ~ stale   N/A unavailable   partial incomplete")
+		} else if m.back == explorer {
+			body = append(body, "/  Search contexts    i  Discovery issues    r  Rescan kubeconfig sources")
 		}
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(body, "\n"), max(1, m.width), true), "\n")
@@ -222,11 +272,13 @@ func (m *Model) footer() string {
 			return m.resourceFooter()
 		}
 		if m.width < 76 {
-			return "Tab Focus  Enter Target  x Resources  c Contexts  : Menu  f Full  r Retry"
+			return "Tab Focus  n NS  : Go  ? Help  f Full  Enter Target  x Pods"
 		}
-		return "Tab Focus   Enter Target   x Resources   c Contexts   : Commands   f Fullscreen   r Retry"
+		return "Tab Focus   n Namespace   : Go   ? Help   f Fullscreen   Enter Target   x Pods   c Contexts   r Retry"
 	case palette:
 		return "↑ ↓ Select   Enter Run   Esc Back"
+	case namespaces:
+		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
 	case issues, help:
 		return "↑ ↓ Scroll   Esc Back   q Quit"
 	default:

@@ -20,43 +20,48 @@ const (
 	issues
 	help
 	palette
+	namespaces
 )
 
 type Model struct {
-	ctx            context.Context
-	app            *app.App
-	monitor        *app.Monitor
-	now            func() time.Time
-	brand          string
-	catalog        *app.Catalog
-	screen         screen
-	back           screen
-	filter         textinput.Model
-	command        textinput.Model
-	rows           []fleet.Entry
-	selected       int
-	scroll         int
-	fleetRows      []fleet.Entry
-	active         int
-	sidebar        bool
-	detail         bool
-	full           bool
-	current        fleet.ID
-	startupNote    string
-	notes          map[fleet.ID]error
-	width          int
-	height         int
-	dark           bool
-	loading        bool
-	opening        fleet.ID
-	failure        string
-	openCancel     context.CancelFunc
-	openSeq        uint64
-	discoverySeq   uint64
-	browser        *resourceView
-	resourceSeq    uint64
-	resourceCancel context.CancelFunc
-	nearLimit      int64
+	ctx               context.Context
+	app               *app.App
+	monitor           *app.Monitor
+	now               func() time.Time
+	brand             string
+	catalog           *app.Catalog
+	screen            screen
+	back              screen
+	filter            textinput.Model
+	command           textinput.Model
+	rows              []fleet.Entry
+	selected          int
+	scroll            int
+	fleetRows         []fleet.Entry
+	active            int
+	sidebar           bool
+	detail            bool
+	full              bool
+	current           fleet.ID
+	startupNote       string
+	notes             map[fleet.ID]error
+	width             int
+	height            int
+	dark              bool
+	loading           bool
+	opening           fleet.ID
+	failure           string
+	openCancel        context.CancelFunc
+	openSeq           uint64
+	discoverySeq      uint64
+	browser           *resourceView
+	resourceSeq       uint64
+	resourceCancel    context.CancelFunc
+	nearLimit         int64
+	utilWarning       int64
+	utilCritical      int64
+	namespaceByTarget map[fleet.ID]string
+	namespacePicker   *namespacePicker
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -72,7 +77,8 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 	return &Model{
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
-		width: 100, height: 28, nearLimit: 90, notes: make(map[fleet.ID]error),
+		width: 100, height: 28, nearLimit: 90, utilWarning: 90, utilCritical: 100,
+		notes: make(map[fleet.ID]error), namespaceByTarget: make(map[fleet.ID]string),
 	}
 }
 
@@ -92,6 +98,10 @@ type opened struct {
 type tick struct{}
 
 func (m *Model) SetNearLimit(value int64) { m.nearLimit = value }
+
+func (m *Model) SetUtilizationThresholds(warning, critical int64) {
+	m.utilWarning, m.utilCritical = warning, critical
+}
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.discover(), clockTick(), tea.RequestBackgroundColor)
@@ -113,6 +123,7 @@ func (m *Model) Close() {
 	m.discoverySeq++
 	m.stopOpening()
 	m.monitor.Close()
+	m.closeNamespacePicker()
 	m.leaveResources()
 }
 
@@ -157,6 +168,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.filter.SetWidth(max(1, msg.Width-12))
 		m.command.SetWidth(max(1, msg.Width-11))
+		if p := m.namespacePicker; p != nil {
+			p.input.SetWidth(max(1, msg.Width-8))
+		}
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 	case discovered:
@@ -178,6 +192,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateRows()
 			m.selectContextRow(m.activeID())
 			if m.current != (fleet.ID{}) {
+				if m.discoverySeq == 0 && m.screen == dashboard && active.Blocked == "" {
+					m.openResource(resource.Collection{Kind: resource.Pods})
+				}
 				return m, m.connect(active)
 			}
 		} else {
@@ -185,6 +202,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case opened:
 		return m, m.applyOpened(msg)
+	case namespacesLoaded:
+		m.applyNamespaces(msg)
 	case resourceReply:
 		m.applyResource(msg)
 	case app.PollResult:
@@ -231,6 +250,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.screen == palette {
 		return m.paletteKey(msg)
 	}
+	if m.screen == namespaces {
+		return m.namespaceKey(msg)
+	}
 	if k == "q" {
 		return tea.Quit
 	}
@@ -259,7 +281,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) dashboardKey(key string) tea.Cmd {
 	switch key {
 	case "tab":
-		if !m.full {
+		if left, _ := m.cols(); left > 0 {
 			m.sidebar = !m.sidebar
 		}
 	case "up", "k", "down", "j":
@@ -267,7 +289,7 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 		if key == "up" || key == "k" {
 			delta = -1
 		}
-		if m.detail && (!m.sidebar || m.full) {
+		if m.detail && !m.sidebarFocused() {
 			_, width := m.cols()
 			m.scroll = min(max(0, m.scroll+delta), max(0, len(m.detailBody(width, m.now()))-m.panelHeight()+2))
 		} else {
@@ -290,6 +312,8 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 		m.detail, m.scroll = false, 0
 	case "f":
 		m.full = !m.full
+	case "n":
+		return m.openNamespacePicker()
 	case "x":
 		return m.openResource(resource.Collection{Kind: resource.Pods})
 	case "c", "/":
@@ -373,8 +397,8 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 			m.browser.options.Text = m.browser.filter.Value()
 			m.rebuildTable()
 		}
-	case m.screen == dashboard && m.browser != nil && m.browser.editNamespace:
-		m.browser.namespaceInput, cmd = m.browser.namespaceInput.Update(msg)
+	case m.screen == namespaces:
+		return m.updateNamespaceInput(msg)
 	case m.screen == palette:
 		old := m.command.Value()
 		m.command, cmd = m.command.Update(msg)

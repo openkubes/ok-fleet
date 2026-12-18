@@ -8,38 +8,49 @@ import (
 )
 
 type command struct {
-	name string
-	run  func() tea.Cmd
+	key, name string
+	run       func() tea.Cmd
+}
+
+var resourceCommands = map[resource.Kind]string{
+	resource.Pods: "po", resource.Services: "svc", resource.Deployments: "deploy",
+	resource.Nodes: "no", resource.Ingresses: "ing", resource.Definitions: "crd",
 }
 
 func (m *Model) commands() []command {
 	cmds := []command{
-		{"Fleet overview", func() tea.Cmd { return m.dashboardKey("o") }},
-		{"Context explorer", func() tea.Cmd { return m.dashboardKey("c") }},
-		{"Toggle fullscreen", func() tea.Cmd { return m.dashboardKey("f") }},
+		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
+		{name: "Context explorer", run: func() tea.Cmd { return m.dashboardKey("c") }},
+		{name: "Toggle fullscreen", run: func() tea.Cmd { return m.dashboardKey("f") }},
 	}
 	if !m.loading && m.activeID().Source != "" {
-		cmds = append(cmds, command{"Open selected target", func() tea.Cmd { return m.dashboardKey("enter") }})
+		cmds = append(cmds, command{name: "Open selected target", run: func() tea.Cmd { return m.dashboardKey("enter") }})
+		if m.monitor.Session(m.activeID()) != nil {
+			cmds = append(cmds, command{key: "ns", name: "Select namespace", run: m.openNamespacePicker})
+		}
 		for _, kind := range resource.Builtins() {
-			cmds = append(cmds, command{"Browse " + string(kind), func() tea.Cmd {
+			cmds = append(cmds, command{key: resourceCommands[kind], name: "Browse " + string(kind), run: func() tea.Cmd {
 				return m.openResource(resource.Collection{Kind: kind})
 			}})
 		}
 	}
-	if _, ok := m.monitor.Status(m.activeID()); ok {
+	if m.monitor.Session(m.activeID()) != nil {
 		cmds = append(cmds,
-			command{"Retry selected target", func() tea.Cmd { return m.dashboardKey("r") }},
-			command{"Stop monitoring selected target", func() tea.Cmd {
+			command{name: "Retry selected target", run: func() tea.Cmd { return m.dashboardKey("r") }},
+			command{name: "Stop monitoring selected target", run: func() tea.Cmd {
 				m.monitor.Remove(m.activeID())
 				m.resetResource()
 				return m.schedule()
 			}},
 		)
 	}
-	query := strings.ToLower(m.command.Value())
+	query := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m.command.Value())), ":")
 	var matches []command
 	for _, c := range cmds {
-		if strings.Contains(strings.ToLower(c.name), query) {
+		if query != "" && query == c.key {
+			return []command{c}
+		}
+		if strings.Contains(strings.ToLower(c.name), query) || c.key != "" && strings.HasPrefix(c.key, query) {
 			matches = append(matches, c)
 		}
 	}
@@ -70,16 +81,22 @@ func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) paletteLines() []string {
-	lines := []string{m.command.View(), ""}
+	lines := []string{m.breadcrumb(), m.command.View(), ""}
 	matches := m.commands()
 	if len(matches) == 0 {
 		return append(lines, "No matching commands.")
 	}
-	for i, c := range matches {
+	start, end := selectedRange(m.scroll, len(matches), max(1, m.panelHeight()-len(lines)))
+	for i := start; i < end; i++ {
+		c := matches[i]
+		name := c.name
+		if c.key != "" {
+			name = cell(":"+c.key, 9) + name
+		}
 		if i == m.scroll {
-			lines = append(lines, m.accent(" › "+c.name))
+			lines = append(lines, m.accent(" › "+name))
 		} else {
-			lines = append(lines, "   "+c.name)
+			lines = append(lines, "   "+name)
 		}
 	}
 	return lines

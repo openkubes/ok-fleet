@@ -12,6 +12,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/resource"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -89,6 +90,8 @@ func (c *Client) Inventory(ctx context.Context, collection resource.Collection, 
 		return inventory(fetch, d, scope, deploymentObject)
 	case resource.Services:
 		return inventory(fetch, d, scope, serviceObject)
+	case resource.Ingresses:
+		return inventory(fetch, d, scope, ingressObject)
 	case resource.Namespaces:
 		return inventory(fetch, d, scope, namespaceObject)
 	case resource.Definitions:
@@ -149,6 +152,8 @@ func (c *Client) Object(ctx context.Context, collection resource.Collection, key
 		return detail(fetch, d, key, deploymentObject)
 	case resource.Services:
 		return detail(fetch, d, key, serviceObject)
+	case resource.Ingresses:
+		return detail(fetch, d, key, ingressObject)
 	case resource.Namespaces:
 		return detail(fetch, d, key, namespaceObject)
 	case resource.Definitions:
@@ -275,6 +280,16 @@ func podObject(p corev1.Pod) resource.Object {
 		}
 		out.Fields = append(out.Fields, field("Condition "+string(condition.Type), string(condition.Status)))
 	}
+	switch {
+	case p.Status.Phase == corev1.PodFailed:
+		out.Condition = resource.Failed
+	case p.Status.Phase == corev1.PodPending:
+		out.Condition = resource.Pending
+	case p.Status.Phase == corev1.PodSucceeded || out.Ready:
+		out.Condition = resource.Healthy
+	case out.Unhealthy:
+		out.Condition = resource.Degraded
+	}
 	return out
 }
 
@@ -328,6 +343,12 @@ func nodeObject(n corev1.Node) resource.Object {
 	out := object(n.ObjectMeta, state, fields...)
 	out.Allocatable = amounts(n.Status.Allocatable)
 	out.Unhealthy = state == "Not ready"
+	switch state {
+	case "Ready":
+		out.Condition = resource.Healthy
+	case "Not ready":
+		out.Condition = resource.Degraded
+	}
 	return out
 }
 
@@ -336,17 +357,28 @@ func deploymentObject(d appsv1.Deployment) resource.Object {
 	if d.Spec.Replicas != nil {
 		desired = *d.Spec.Replicas
 	}
-	state := "Progressing"
+	state, condition := "Progressing", resource.Degraded
 	switch {
 	case desired == 0:
-		state = "Scaled to zero"
+		state, condition = "Scaled to zero", resource.Neutral
 	case d.Status.ObservedGeneration < d.Generation:
-		state = "Awaiting observation"
+		state, condition = "Awaiting observation", resource.Pending
 	case d.Status.AvailableReplicas >= desired:
-		state = "Available"
+		state, condition = "Available", resource.Healthy
 	}
-	return object(d.ObjectMeta, state, field("Desired", fmt.Sprint(desired)),
+	if condition == resource.Degraded {
+		for _, c := range d.Status.Conditions {
+			if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" && c.Status == corev1.ConditionFalse {
+				state, condition = "Rollout failed", resource.Failed
+				break
+			}
+		}
+	}
+	out := object(d.ObjectMeta, state, field("Desired", fmt.Sprint(desired)),
 		field("Available", fmt.Sprint(d.Status.AvailableReplicas)), field("Ready", fmt.Sprint(d.Status.ReadyReplicas)))
+	out.Condition = condition
+	out.Unhealthy = condition == resource.Degraded || condition == resource.Failed
+	return out
 }
 
 func serviceObject(s corev1.Service) resource.Object {
@@ -357,8 +389,43 @@ func serviceObject(s corev1.Service) resource.Object {
 	return object(s.ObjectMeta, string(s.Spec.Type), field("Cluster IP", s.Spec.ClusterIP), field("Ports", strings.Join(ports, ", ")))
 }
 
+func ingressObject(i networkingv1.Ingress) resource.Object {
+	var hosts []string
+	for _, rule := range i.Spec.Rules {
+		if rule.Host != "" && !slices.Contains(hosts, rule.Host) {
+			hosts = append(hosts, rule.Host)
+		}
+	}
+	var addresses []string
+	for _, a := range i.Status.LoadBalancer.Ingress {
+		if a.IP != "" {
+			addresses = append(addresses, a.IP)
+		}
+		if a.Hostname != "" {
+			addresses = append(addresses, a.Hostname)
+		}
+	}
+	class := ""
+	if i.Spec.IngressClassName != nil {
+		class = *i.Spec.IngressClassName
+	}
+	out := object(i.ObjectMeta, "Configured", field("Class", class),
+		field("Hosts", strings.Join(hosts, ", ")), field("Addresses", strings.Join(addresses, ", ")))
+	if len(addresses) != 0 {
+		out.Status = "Address assigned"
+	}
+	return out
+}
+
 func namespaceObject(n corev1.Namespace) resource.Object {
-	return object(n.ObjectMeta, string(n.Status.Phase))
+	out := object(n.ObjectMeta, string(n.Status.Phase))
+	switch n.Status.Phase {
+	case corev1.NamespaceActive:
+		out.Condition = resource.Healthy
+	case corev1.NamespaceTerminating:
+		out.Condition = resource.Pending
+	}
+	return out
 }
 
 type customInstance struct {

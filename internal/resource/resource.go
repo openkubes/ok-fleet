@@ -17,12 +17,13 @@ const (
 	Deployments Kind = "Deployments"
 	Services    Kind = "Services"
 	Namespaces  Kind = "Namespaces"
+	Ingresses   Kind = "Ingresses"
 	Definitions Kind = "CRDs"
 	Custom      Kind = "Custom resources"
 )
 
 func Builtins() []Kind {
-	return []Kind{Pods, Nodes, Deployments, Services, Namespaces, Definitions}
+	return []Kind{Pods, Nodes, Deployments, Services, Namespaces, Definitions, Ingresses}
 }
 
 type Definition struct {
@@ -40,6 +41,8 @@ func (k Kind) Definition() (Definition, bool) {
 		return Definition{"apps/v1", "deployments", "DeploymentList", "Deployment", true}, true
 	case Services:
 		return Definition{"v1", "services", "ServiceList", "Service", true}, true
+	case Ingresses:
+		return Definition{"networking.k8s.io/v1", "ingresses", "IngressList", "Ingress", true}, true
 	case Namespaces:
 		return Definition{"v1", "namespaces", "NamespaceList", "Namespace", false}, true
 	case Definitions:
@@ -132,11 +135,22 @@ type Container struct {
 	Budget            Budget
 }
 
+type Condition uint8
+
+const (
+	Neutral Condition = iota
+	Healthy
+	Degraded
+	Pending
+	Failed
+)
+
 // Object deliberately exposes only structured display fields.
 type Object struct {
 	Key
 	Created               time.Time
 	Status                string
+	Condition             Condition
 	Fields                []Field
 	Containers            []Container
 	Customs               []CustomType
