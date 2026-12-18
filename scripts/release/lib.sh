@@ -28,6 +28,12 @@ need() {
     command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"
 }
 
+# Non-fatal presence check (used to select which package manager is native to
+# the host). Returns success if the tool is on PATH, failure otherwise.
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
+
 # sha256 of a file, bare hex, portable across coreutils and BSD.
 rel_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then

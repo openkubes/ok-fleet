@@ -116,6 +116,19 @@ expect_fail "no okf bin.install"         grep -rIn 'install "okf"' "$ROOT/packag
 expect_fail "no 'command -v okf'"        grep -rIn --exclude-dir=tests "command -v okf" "$REL" "$ROOT/install.sh"
 expect_fail "no okf build output path"   grep -rIn --exclude-dir=tests 'bin/\$platform/okf' "$REL"
 
+echo "== package-install qualification is fail-closed (no silent skip) =="
+# the undefined-`have` bug silently skipped BOTH package blocks; have() is now real
+expect_ok   "have() is defined"             sh -c ". '$REL/lib.sh'; command -v have >/dev/null"
+expect_ok   "have detects a present tool"   sh -c ". '$REL/lib.sh'; have sh"
+expect_fail "have rejects an absent tool"   sh -c ". '$REL/lib.sh'; have definitely_not_a_real_tool_xyz"
+# every package path records an explicit result; none can fall through silently
+grep -q 'FAIL no-package-manager' "$REL/install-qualify.sh" && ok "no-manager host fails closed" || bad "no-manager guard"
+grep -q 'FAIL deb-missing'        "$REL/install-qualify.sh" && ok "missing .deb fails closed"     || bad "deb-missing guard"
+grep -q 'FAIL rpm-missing'        "$REL/install-qualify.sh" && ok "missing .rpm fails closed"     || bad "rpm-missing guard"
+# every DEB/RPM step records PASS or FAIL (no bare '&&' that swallows a failure)
+expect_fail "no silent '&& echo PASS' in install-qualify" \
+  grep -qE '>/dev/null 2>&1 && (smoke|echo "PASS)' "$REL/install-qualify.sh"
+
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
