@@ -485,7 +485,7 @@ def capture(args, home, api):
         terminal.send(b"\r")
         terminal.wait("DETAILS  ·  internal-console", "console.fixture.invalid")
         terminal.send(b"f")
-        terminal.wait("READ ONLY", "ns kube-system", "Ingresses")
+        terminal.wait("Resource explorer", "ns kube-system", "Ingresses")
         terminal.capture(args.output, "07-ingress-fullscreen", args.font)
 
         go(terminal, "crd")
@@ -572,7 +572,7 @@ def capture(args, home, api):
         terminal.wait("▶ FLEET", "196%!!")
         terminal.capture(args.output, "13-sidebar-focus-light", args.font)
         terminal.send(b"f")
-        terminal.wait("▶ PODS", "READ ONLY", "ns ops", "%M/L")
+        terminal.wait("▶ PODS", "Resource explorer", "ns ops", "%M/L")
         assert "▶ FLEET" not in terminal.text()
         terminal.capture(args.output, "14-pods-fullscreen-light", args.font)
     finally:
@@ -678,14 +678,15 @@ def capture_signet(args, home, api, kubeconfig):
         terminal = Terminal(args.binary, flags, home, width, height, monochrome=monochrome,
                             light=light, kubeconfigs=(kubeconfig,))
         try:
-            terminal.wait("Resource explorer", "READ ONLY", "ns ops", "196%!!", "? Help")
+            terminal.wait("Resource explorer", "ns ops", "196%!!", "? Help")
             terminal.capture(args.output, label, args.font)
             header = terminal.screen.display[:4]
+            assert all("READ ONLY" not in line for line in header), header
             assert terminal.screen.display[-1].strip(), terminal.text()
             if mode == "hidden":
-                assert "READ ONLY" in header[0] and "──" in header[1] and "Target" in header[2], header
+                assert "Resource explorer" in header[0] and "──" in header[1] and "Target" in header[2], header
                 continue
-            assert "READ ONLY" in header[1][:-9] and "Target" in terminal.screen.display[4], header
+            assert "Resource explorer" in header[1][:-9] and "Target" in terminal.screen.display[4], header
             assert all(line[-8:].strip() for line in header), header
             if mode == "ascii":
                 assert all(line[-8:].isascii() for line in header), header

@@ -35,8 +35,8 @@ func TestSignetHeaderTracksTerminalSize(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(lines[labelRow], "READ ONLY") {
-			t.Errorf("%dx%d did not retain the read-only label", tc.width, tc.height)
+		if !strings.Contains(lines[labelRow], "Fixture Fleet") || strings.Contains(lines[labelRow], "READ ONLY") {
+			t.Errorf("%dx%d displayed an unexpected header: %q", tc.width, tc.height, lines[labelRow])
 		}
 	}
 }

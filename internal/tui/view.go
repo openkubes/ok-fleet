@@ -127,9 +127,7 @@ func (m *Model) title(width int) string {
 	case help:
 		title = "Help"
 	}
-	left := fit(safe(m.brand)+"  |  "+title, width-11)
-	gap := max(1, width-ansi.StringWidth(left)-9)
-	return m.accent(left) + strings.Repeat(" ", gap) + m.accent("READ ONLY")
+	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
 
 func (m *Model) View() tea.View {

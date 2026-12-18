@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const signetWidth = 8
@@ -58,9 +59,10 @@ func (m *Model) headerLines() []string {
 	signet := m.signetLines()
 	contentWidth := width - signetWidth - 1
 	blank := strings.Repeat(" ", contentWidth)
+	title := m.title(contentWidth)
 	return []string{
 		blank + " " + signet[0],
-		m.title(contentWidth) + " " + signet[1],
+		title + strings.Repeat(" ", contentWidth+1-ansi.StringWidth(title)) + signet[1],
 		blank + " " + signet[2],
 		m.muted(strings.Repeat("─", contentWidth)) + " " + signet[3],
 	}

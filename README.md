@@ -109,6 +109,6 @@ The dashboard weights node and fleet utilization by allocatable resources over m
 
 Operations columns retain CPU/request, CPU/limit, memory/request and memory/limit. Narrow terminals prioritize the ratios and keep the resource name pinned during horizontal scrolling. The selected sort column shows its direction. Ratio thresholds use exact values and can be set with `--utilization-warn` and `--utilization-critical` (defaults 70% and 90%). The table uses `!` for warning, `!!` for critical, `~` for stale, `N/A` for unavailable and `partial` for incomplete. Those markers remain visible in monochrome. Fleet Overview and Node, Pod and Container details share a responsive bar. It shows the full percentage even when the fill reaches the end. Use `--ascii` for ASCII bars and an ASCII OpenKubes signet. The bar's label identifies the denominator and its thresholds express utilization only.
 
-The OpenKubes Cube appears beside `READ ONLY` in larger terminals. Use `--no-branding` to hide the signet.
+The OpenKubes Cube appears at the right of the header in larger terminals. Use `--no-branding` to hide the signet.
 
 Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) and an independent approval gate.

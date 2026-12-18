@@ -120,7 +120,7 @@ func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
 		}
 	}
 	view := ansi.Strip(m.View().Content)
-	for _, want := range []string{"READ ONLY", "a-other.yaml", "z-current.yaml", "Same context name", "Enter Connect"} {
+	for _, want := range []string{"Context explorer", "a-other.yaml", "z-current.yaml", "Same context name", "Enter Connect"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("context explorer missing %q in %q", want, view)
 		}
