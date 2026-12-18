@@ -33,7 +33,7 @@ var cubeSignet = func() [4][]signetRun {
 	return [4][]signetRun{
 		// Subcell steps keep the apex over the cube and follow the sloping
 		// shoulders in cells that are roughly twice as tall as they are wide.
-		{{space, " "}, {green, "▃"}, {crown, "▗▟▙▅▃"}, {space, " "}},
+		{{space, " "}, {green, "▃"}, {crown, "▗▟▙▄▃"}, {space, " "}},
 		{{green, "▇▍"}, {top, "◀■■▶"}, {rightOrange, "▗▇"}},
 		{{lowerBlue, "▄"}, {space, " "}, {left, "◥▌"}, {right, "▐◤"}, {space, " "}, {lowerOrange, "▄"}},
 		{{lowerBlue, "▝▀▜▖"}, {lowerOrange, "▗▛▀▘"}},
