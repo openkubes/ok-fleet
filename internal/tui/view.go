@@ -105,7 +105,7 @@ func conditionGlyph(condition resource.Condition) string {
 	}
 }
 
-func (m *Model) title() string {
+func (m *Model) title(width int) string {
 	title := "Context explorer"
 	switch m.screen {
 	case dashboard:
@@ -127,14 +127,13 @@ func (m *Model) title() string {
 	case help:
 		title = "Help"
 	}
-	width := max(1, m.width)
 	left := fit(safe(m.brand)+"  |  "+title, width-11)
 	gap := max(1, width-ansi.StringWidth(left)-9)
 	return m.accent(left) + strings.Repeat(" ", gap) + m.accent("READ ONLY")
 }
 
 func (m *Model) View() tea.View {
-	lines := []string{m.title(), m.muted(strings.Repeat("─", max(1, m.width)))}
+	lines := m.headerLines()
 	if m.screen == dashboard {
 		lines = append(lines, m.dashboardLines()...)
 	} else if m.screen == palette {
@@ -160,7 +159,7 @@ func (m *Model) View() tea.View {
 	return view
 }
 
-func (m *Model) panelHeight() int { return max(1, m.height-3) }
+func (m *Model) panelHeight() int { return max(1, m.height-m.headerHeight()-1) }
 
 func (m *Model) explorerLines() []string {
 	lines := []string{m.breadcrumb(), m.filter.View(), ""}
@@ -185,7 +184,7 @@ func (m *Model) explorerLines() []string {
 	if len(m.rows) == 0 {
 		return append(lines, "No contexts match. Press / to change your filter or i to inspect source issues.")
 	}
-	available := max(1, m.height-len(lines)-7)
+	available := max(1, m.panelHeight()-len(lines)-4)
 	start := min(max(0, m.selected-available+1), max(0, len(m.rows)-available))
 	wide := m.width >= 76
 	contextWidth := 19

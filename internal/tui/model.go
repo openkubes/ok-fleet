@@ -61,6 +61,7 @@ type Model struct {
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool
+	noBranding        bool
 	namespaceByTarget map[fleet.ID]string
 	namespacePicker   *namespacePicker
 }
@@ -110,6 +111,8 @@ func (m *Model) SetUtilizationThresholds(warning, critical int64) {
 }
 
 func (m *Model) SetASCII(value bool) { m.ascii = value }
+
+func (m *Model) SetBranding(enabled bool) { m.noBranding = !enabled }
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.discover(), clockTick(), tea.RequestBackgroundColor)

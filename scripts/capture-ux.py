@@ -406,6 +406,7 @@ def capture(args, home, api):
     scoped = source(home, "scope.yaml", origin + "/scope", "    token: fixture-scope", "scope-context",
                     namespace="empty-home")
     before = inventory(home)
+    capture_signet(args, home, api, lab)
     esc, down, up = b"\x1b", b"\x1b[B", b"\x1b[A"
     terminal = Terminal(args.binary, [], home, 152, 40, kubeconfigs=(lab, degraded))
 
@@ -661,6 +662,49 @@ def capture(args, home, api):
         "dashboard_cpu": "25%", "dashboard_memory": "50%",
         "pod_cpu_request": "196%", "pod_memory_limit": "93%",
     }, indent=2) + "\n", encoding="utf-8")
+
+
+def capture_signet(args, home, api, kubeconfig):
+    cases = (
+        ("31-signet-dark", 108, 27, [], False, False, "color"),
+        ("32-signet-light", 108, 27, [], False, True, "color"),
+        ("33-signet-monochrome", 108, 27, [], True, False, "mono"),
+        ("34-signet-ascii", 108, 27, ["--ascii"], True, False, "ascii"),
+        ("35-signet-narrow", 80, 27, [], False, False, "hidden"),
+        ("36-signet-disabled", 108, 27, ["--no-branding"], False, False, "hidden"),
+        ("37-signet-short", 108, 22, [], False, False, "hidden"),
+    )
+    for label, width, height, flags, monochrome, light, mode in cases:
+        terminal = Terminal(args.binary, flags, home, width, height, monochrome=monochrome,
+                            light=light, kubeconfigs=(kubeconfig,))
+        try:
+            terminal.wait("Resource explorer", "READ ONLY", "ns ops", "196%!!", "? Help")
+            terminal.capture(args.output, label, args.font)
+            header = terminal.screen.display[:4]
+            assert terminal.screen.display[-1].strip(), terminal.text()
+            if mode == "hidden":
+                assert "READ ONLY" in header[0] and "──" in header[1] and "Target" in header[2], header
+                continue
+            assert "READ ONLY" in header[1][:-9] and "Target" in terminal.screen.display[4], header
+            assert all(line[-8:].strip() for line in header), header
+            if mode == "ascii":
+                assert all(line[-8:].isascii() for line in header), header
+            else:
+                assert "▗▟▙" in header[0][-8:], header
+                faces = {terminal.screen.buffer[y][x].fg for y in range(4) for x in range(width - 8, width)
+                         if terminal.screen.buffer[y][x].data.strip()}
+                if mode == "color":
+                    assert len(faces) == 8 and ("2e75cf" if light else "76d1ff") in faces, faces
+                else:
+                    assert faces == {"default"}, faces
+        finally:
+            terminal.close()
+    assert all(method == "GET" and path.startswith("/lab/") and account
+               for method, path, account in api.requests), api.requests
+    (args.output / "signet-requests.json").write_text(json.dumps([
+        dict(method=method, path=path, expected_account=account) for method, path, account in api.requests
+    ], indent=2) + "\n", encoding="utf-8")
+    api.requests.clear()
 
 
 def capture_configured_fleet(args, home, api):

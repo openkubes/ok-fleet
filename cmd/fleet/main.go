@@ -73,7 +73,8 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	nearLimit := flags.Int64("near-limit", 90, "Near-limit filter percentage")
 	warn := flags.Int64("utilization-warn", 70, "Utilization warning percentage")
 	critical := flags.Int64("utilization-critical", 90, "Utilization critical percentage")
-	ascii := flags.Bool("ascii", false, "Use ASCII utilization bars")
+	ascii := flags.Bool("ascii", false, "Use ASCII for utilization bars and the signet")
+	noBranding := flags.Bool("no-branding", false, "Hide the OpenKubes signet")
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
@@ -86,7 +87,8 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		fmt.Fprintln(output, "  --near-limit PERCENT       Set the near-limit filter threshold (default 90)")
 		fmt.Fprintln(output, "  --utilization-warn PERCENT      Mark warning utilization (default 70)")
 		fmt.Fprintln(output, "  --utilization-critical PERCENT  Mark critical utilization (default 90)")
-		fmt.Fprintln(output, "  --ascii                         Use ASCII utilization bars")
+		fmt.Fprintln(output, "  --ascii                         Use ASCII for utilization bars and the signet")
+		fmt.Fprintln(output, "  --no-branding                   Hide the OpenKubes signet")
 		return nil
 	}
 	if err != nil || *nearLimit < 1 || *nearLimit > 10000 ||
@@ -113,6 +115,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	model.SetNearLimit(*nearLimit)
 	model.SetUtilizationThresholds(*warn, *critical)
 	model.SetASCII(*ascii || asciiLocale())
+	model.SetBranding(!*noBranding)
 	defer model.Close()
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
 	if _, err := program.Run(); err != nil && ctx.Err() == nil {
