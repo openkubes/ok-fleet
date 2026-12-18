@@ -690,7 +690,9 @@ def capture_signet(args, home, api, kubeconfig):
             if mode == "ascii":
                 assert all(line[-8:].isascii() for line in header), header
             else:
-                assert "▗▟▙" in header[0][-8:], header
+                signet = [line[-8:] for line in header]
+                flip_vertical = str.maketrans("▄◥◤▝▀▜▖▗▛▘", "▀◢◣▗▄▟▘▝▙▖")
+                assert signet[:2] == [line.translate(flip_vertical) for line in reversed(signet[2:])], signet
                 faces = {terminal.screen.buffer[y][x].fg for y in range(4) for x in range(width - 8, width)
                          if terminal.screen.buffer[y][x].data.strip()}
                 if mode == "color":

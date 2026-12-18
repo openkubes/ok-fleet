@@ -31,10 +31,9 @@ var cubeSignet = func() [4][]signetRun {
 	rightOrange := signetFace{"#FFA52D", "#E68E15"}
 	lowerOrange := signetFace{"#F47B16", "#EB5414"}
 	return [4][]signetRun{
-		// Subcell steps keep the apex over the cube and follow the sloping
-		// shoulders in cells that are roughly twice as tall as they are wide.
-		{{space, " "}, {green, "▃"}, {crown, "▗▟▙▄▃"}, {space, " "}},
-		{{green, "▇▍"}, {top, "◀■■▶"}, {rightOrange, "▗▇"}},
+		// Flip the lower glyphs vertically and retain the four upper colors.
+		{{green, "▗▄▟▘"}, {rightOrange, "▝▙▄▖"}},
+		{{green, "▀"}, {space, " "}, {crown, "◢▌"}, {top, "▐◣"}, {space, " "}, {rightOrange, "▀"}},
 		{{lowerBlue, "▄"}, {space, " "}, {left, "◥▌"}, {right, "▐◤"}, {space, " "}, {lowerOrange, "▄"}},
 		{{lowerBlue, "▝▀▜▖"}, {lowerOrange, "▗▛▀▘"}},
 	}
