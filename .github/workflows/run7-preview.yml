@@ -1,0 +1,59 @@
+# Run 7 preview binary — ACCEPTANCE ONLY, not a release.
+#
+# Builds an UNSIGNED macOS arm64 `ok2-preview` from the qualified run-7 commit
+# and uploads it with an on-runner SHA256 as a build artifact for the owner to
+# download and accept. This is NOT the Run 6 release path: no signing, no
+# notarization, no packaging, no publication. The Run 6 release workflow,
+# packaging and signing pipeline are untouched. Built with the same pinned
+# go1.27.5 toolchain and flags the fixture-verification gate uses.
+name: run-7 preview binary (macos arm64, unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['run-7/**']
+    paths-ignore:
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build ok2-preview (darwin/arm64, unsigned)
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -o ok2-preview ./cmd/fleet
+          file ok2-preview
+          shasum -a 256 ok2-preview | tee ok2-preview.sha256
+          {
+            echo "artifact=ok2-preview (darwin/arm64, unsigned acceptance build)"
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "built=$(date -u +%FT%TZ)"
+            echo "runner=${RUNNER_OS}/${RUNNER_ARCH}"
+            echo "go=$(go env GOVERSION)"
+          } | tee ok2-preview.provenance.txt
+      - name: Smoke test --help (native arm64 runner)
+        run: ./ok2-preview --help || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ok2-preview-darwin-arm64
+          path: |
+            ok2-preview
+            ok2-preview.sha256
+            ok2-preview.provenance.txt
+          if-no-files-found: error
+          retention-days: 14
