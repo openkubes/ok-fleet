@@ -40,7 +40,9 @@ func TestWatchPolicyAllowsOnlyBoundedListAndWatch(t *testing.T) {
 		{"/apis/apps/v1/deployments", watch},
 		{"/apis/apps/v1/replicasets", watch},
 		{"/apis/discovery.k8s.io/v1/namespaces/ops/endpointslices", watch},
-		{"/api/v1/events", "limit=250"}, // events: bounded LIST allowed
+		{"/api/v1/events", "limit=250"},                     // events: bounded LIST allowed
+		{"/apis/metrics.k8s.io/v1beta1/nodes", "limit=250"}, // node metrics: bounded LIST allowed
+		{"/apis/metrics.k8s.io/v1beta1/nodes", ""},          // node metrics: bare LIST allowed
 	} {
 		if !g.allows(c.path, c.raw) {
 			t.Errorf("should allow %s?%s", c.path, c.raw)
@@ -59,7 +61,9 @@ func TestWatchPolicyAllowsOnlyBoundedListAndWatch(t *testing.T) {
 		{"/api/v1/pods", enc(url.Values{"watch": {"true"}, "timeoutSeconds": {"601"}})},
 		{"/api/v1/pods", "watch=false"},
 		{"/api/v1/pods", "limit=100"},
-		{"/api/v1/events", watch}, // events WATCH denied (list-only)
+		{"/api/v1/events", watch},                          // events WATCH denied (list-only)
+		{"/apis/metrics.k8s.io/v1beta1/nodes", watch},      // node metrics WATCH denied (list-only)
+		{"/apis/metrics.k8s.io/v1beta1/pods", "limit=250"}, // pod metrics not in the watcher allowlist
 	} {
 		if g.allows(c.path, c.raw) {
 			t.Errorf("should deny %s?%s", c.path, c.raw)

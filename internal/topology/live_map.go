@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/metrics"
 )
 
 // live_map decodes the minimal fields the topology view needs from raw watch/list
@@ -30,6 +31,13 @@ type nodeRec struct {
 	name            string
 	roles           []string
 	ready, cordoned bool
+	allocCPU        string // status.allocatable.cpu, verbatim quantity
+	allocMem        string // status.allocatable.memory, verbatim quantity
+}
+
+// nodeSample is one node's observed usage from the metrics.k8s.io API.
+type nodeSample struct {
+	cpu, mem string // usage quantities, verbatim
 }
 
 type podRec struct {
@@ -85,6 +93,67 @@ type caches struct {
 	replicaSets    map[string]replicaSetRec
 	services       map[string]serviceRec
 	endpointSlices map[string]endpointSliceRec
+	metrics        map[string]nodeSample // nodeName → usage; nil when unavailable
+	metricsState   FeedState             // cluster-wide metrics feed state
+}
+
+// decodeNodeMetric decodes one metrics.k8s.io NodeMetrics item.
+func decodeNodeMetric(raw []byte) (string, nodeSample, bool) {
+	var m struct {
+		Metadata metaJSON `json:"metadata"`
+		Usage    struct {
+			CPU    string `json:"cpu"`
+			Memory string `json:"memory"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &m) != nil || m.Metadata.Name == "" {
+		return "", nodeSample{}, false
+	}
+	return m.Metadata.Name, nodeSample{cpu: m.Usage.CPU, mem: m.Usage.Memory}, true
+}
+
+// cores parses a CPU quantity to cores; ok is false when absent/invalid.
+func cores(raw string) (float64, bool) {
+	v := metrics.Quantity(raw, metrics.Missing)
+	if !v.Current() {
+		return 0, false
+	}
+	f, _ := v.Number.Float64()
+	return f, true
+}
+
+// gib parses a memory quantity to GiB; ok is false when absent/invalid.
+func gib(raw string) (float64, bool) {
+	v := metrics.Quantity(raw, metrics.Missing)
+	if !v.Current() {
+		return 0, false
+	}
+	f, _ := v.Number.Float64()
+	return f / (1 << 30), true
+}
+
+// nodeMeters builds the CPU/memory meters for one node from its allocatable
+// capacity and (when present and the feed is fresh) its observed usage. A meter
+// is Fresh only with both a positive allocatable and a usage sample; otherwise
+// Absent — utilization is never implied from capacity alone.
+func nodeMeters(rec nodeRec, s nodeSample, feed FeedState) (cpu, mem Meter) {
+	cpu, mem = Meter{Unit: "cores", State: FeedAbsent}, Meter{Unit: "GiB", State: FeedAbsent}
+	if a, ok := cores(rec.allocCPU); ok {
+		cpu.Allocatable = a
+	}
+	if a, ok := gib(rec.allocMem); ok {
+		mem.Allocatable = a
+	}
+	if feed != FeedFresh {
+		return cpu, mem
+	}
+	if u, ok := cores(s.cpu); ok && cpu.Allocatable > 0 {
+		cpu.Used, cpu.State = u, FeedFresh
+	}
+	if u, ok := gib(s.mem); ok && mem.Allocatable > 0 {
+		mem.Used, mem.State = u, FeedFresh
+	}
+	return cpu, mem
 }
 
 func nsName(ns, name string) string { return ns + "/" + name }
@@ -100,12 +169,19 @@ func decodeNode(raw []byte) (nodeRec, bool) {
 				Type   string `json:"type"`
 				Status string `json:"status"`
 			} `json:"conditions"`
+			Allocatable struct {
+				CPU    string `json:"cpu"`
+				Memory string `json:"memory"`
+			} `json:"allocatable"`
 		} `json:"status"`
 	}
 	if json.Unmarshal(raw, &n) != nil || n.Metadata.Name == "" {
 		return nodeRec{}, false
 	}
-	rec := nodeRec{name: n.Metadata.Name, cordoned: n.Spec.Unschedulable}
+	rec := nodeRec{
+		name: n.Metadata.Name, cordoned: n.Spec.Unschedulable,
+		allocCPU: n.Status.Allocatable.CPU, allocMem: n.Status.Allocatable.Memory,
+	}
 	for label := range n.Metadata.Labels {
 		if role, ok := strings.CutPrefix(label, "node-role.kubernetes.io/"); ok && role != "" {
 			rec.roles = append(rec.roles, role)
@@ -310,7 +386,11 @@ func decodeEndpointSlice(raw []byte) (endpointSliceRec, bool) {
 // restricted or unsynced it is false, and the observed active backend is left
 // indeterminate rather than asserted.
 func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncState, note string, derive bool, c caches) ClusterView {
-	cv := ClusterView{ID: id, Name: name, Watch: watch, Sync: sync, Metrics: FeedAbsent, Note: note}
+	metricsState := c.metricsState
+	if metricsState == "" {
+		metricsState = FeedAbsent
+	}
+	cv := ClusterView{ID: id, Name: name, Watch: watch, Sync: sync, Metrics: metricsState, Note: note}
 
 	byNode := map[string][]Pod{}
 	var unsched []Pod
@@ -349,6 +429,7 @@ func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncStat
 		node := Node{Name: n, CPU: Meter{State: FeedAbsent}, Mem: Meter{State: FeedAbsent}, Pods: byNode[n]}
 		if rec, known := c.nodes[n]; known {
 			node.Roles, node.Ready, node.Cordoned = rec.roles, rec.ready, rec.cordoned
+			node.CPU, node.Mem = nodeMeters(rec, c.metrics[n], metricsState)
 		}
 		cv.Nodes = append(cv.Nodes, node)
 	}

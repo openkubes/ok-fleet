@@ -26,6 +26,8 @@ const (
 	baseBackoff           = 1 * time.Second
 	maxBackoff            = 30 * time.Second
 	coalesceEvery         = 1 * time.Second
+	metricsEvery          = 15 * time.Second // list-only node-metrics poll (no watch)
+	maxNodeMetrics        = 5000
 )
 
 // Collection definitions for resources not in resource.Builtins. The route
@@ -33,6 +35,9 @@ const (
 var (
 	defReplicaSets    = resource.Definition{GroupVersion: "apps/v1", Plural: "replicasets", ListKind: "ReplicaSetList", ItemKind: "ReplicaSet", Namespaced: true}
 	defEndpointSlices = resource.Definition{GroupVersion: "discovery.k8s.io/v1", Plural: "endpointslices", ListKind: "EndpointSliceList", ItemKind: "EndpointSlice", Namespaced: true}
+	// defNodeMetrics is the metrics.k8s.io node-usage collection — LIST-only
+	// (the Metrics API has no watch), matching the kube watcher policy allowlist.
+	defNodeMetrics = resource.Definition{GroupVersion: "metrics.k8s.io/v1beta1", Plural: "nodes", ListKind: "NodeMetricsList", ItemKind: "NodeMetrics", Namespaced: false}
 )
 
 var watchLabels = []string{"nodes", "pods", "deployments", "replicasets", "services", "endpointslices"}
@@ -71,6 +76,8 @@ type clusterEngine struct {
 	endpointSlices map[string]endpointSliceRec
 	res            map[string]*resState
 	lastActiveRev  map[string]string
+	metricsSamples map[string]nodeSample // nodeName → observed usage
+	metricsFeed    FeedState             // Absent until a poll succeeds
 }
 
 func newClusterEngine(t Target, c liveClient) *clusterEngine {
@@ -80,6 +87,7 @@ func newClusterEngine(t Target, c liveClient) *clusterEngine {
 		deployments: map[string]deploymentRec{}, replicaSets: map[string]replicaSetRec{},
 		services: map[string]serviceRec{}, endpointSlices: map[string]endpointSliceRec{},
 		res: map[string]*resState{}, lastActiveRev: map[string]string{},
+		metricsSamples: map[string]nodeSample{}, metricsFeed: FeedAbsent,
 	}
 	for _, l := range watchLabels {
 		e.res[l] = &resState{health: WatchReconnecting}
@@ -113,6 +121,58 @@ func (e *clusterEngine) run(ctx context.Context, wg *sync.WaitGroup) {
 		label, d := label, e.definition(label)
 		wg.Add(1)
 		go func() { defer wg.Done(); e.loop(ctx, label, d) }()
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); e.metricsLoop(ctx) }()
+}
+
+// metricsLoop polls node utilization from the metrics.k8s.io API on a fixed
+// cadence. It is LIST-only (no watch — the Metrics API has none) and bounded by
+// the same page/item budgets. A successful poll marks the feed Fresh; a failure
+// keeps the last samples but marks the feed Stale, and a feed that never
+// succeeds (e.g. no metrics-server, or RBAC denied) stays Absent so utilization
+// is shown only when genuinely observed.
+func (e *clusterEngine) metricsLoop(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.setMetrics(nil, FeedStale)
+		}
+	}()
+	t := time.NewTicker(metricsEvery)
+	defer t.Stop()
+	for {
+		samples := make(map[string]nodeSample, 16)
+		_, _, st := e.client.List(ctx, defNodeMetrics, "", maxListPages, maxNodeMetrics, func(raw json.RawMessage) error {
+			if name, s, ok := decodeNodeMetric(raw); ok {
+				samples[name] = s
+			}
+			return nil
+		})
+		if st == kube.Responded {
+			e.setMetrics(samples, FeedFresh)
+		} else {
+			e.setMetrics(nil, FeedStale) // keep prior samples; mark not-fresh
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// setMetrics replaces the usage samples (when fresh) and records the feed state.
+// A non-fresh update keeps the previous samples but never upgrades Absent.
+func (e *clusterEngine) setMetrics(samples map[string]nodeSample, feed FeedState) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if feed == FeedFresh {
+		e.metricsSamples = samples
+		e.metricsFeed = FeedFresh
+		return
+	}
+	if e.metricsFeed == FeedFresh {
+		e.metricsFeed = FeedStale // had data, now stale
 	}
 }
 
@@ -338,6 +398,7 @@ func (e *clusterEngine) view() ClusterView {
 	c := caches{
 		nodes: e.nodes, pods: e.pods, deployments: e.deployments,
 		replicaSets: e.replicaSets, services: e.services, endpointSlices: e.endpointSlices,
+		metrics: e.metricsSamples, metricsState: e.metricsFeed,
 	}
 	cv := buildClusterView(e.target.ID, e.target.Name, health, sync, note, derive, c)
 

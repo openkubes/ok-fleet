@@ -17,6 +17,13 @@ var replicaSets = resource.Definition{
 	ItemKind: "ReplicaSet", Namespaced: true,
 }
 
+// nodeMetrics is the metrics.k8s.io node-usage collection. It is LIST-only (the
+// Metrics API supports no watch); used for live CPU/memory utilization.
+var nodeMetrics = resource.Definition{
+	GroupVersion: "metrics.k8s.io/v1beta1", Plural: "nodes",
+	ListKind: "NodeMetricsList", ItemKind: "NodeMetrics", Namespaced: false,
+}
+
 // watchCollections is the exact allowlist of collections the LiveSource may list
 // and watch. Events are deliberately excluded here — they are LIST-only (§1) and
 // handled by eventRoute.
@@ -37,6 +44,9 @@ func (g readPolicy) watchAllows(path, raw string) bool {
 	}
 	if g.eventRoute(path, raw) { // events: list-only (shared with the read client)
 		return true
+	}
+	if g.matchesWatchCollection(nodeMetrics, path) { // node metrics: LIST-only, never watch
+		return listQuery(raw)
 	}
 	for _, d := range watchCollections() {
 		if g.matchesWatchCollection(d, path) {
