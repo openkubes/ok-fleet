@@ -15,7 +15,7 @@ final bytes. Keep the reproducible unsigned/ad-hoc digests as build inputs.
 provenance. No key to manage; verification:
 
 ```sh
-gh attestation verify okf-<ver>-<platform>.tar.gz \
+gh attestation verify ok2-<ver>-<platform>.tar.gz \
   --repo openkubes/ok-fleet \
   --source-digest <approved_source_sha> \
   --signer-workflow openkubes/ok-fleet/.github/workflows/release.yml
@@ -50,9 +50,9 @@ the owner's release GPG key:
 
 ```sh
 # RPM
-rpm --define "_gpg_name <OWNER_KEY_ID>" --addsign okf-*.rpm
+rpm --define "_gpg_name <OWNER_KEY_ID>" --addsign ok-fleet-*.rpm
 # DEB (repo-level signing of the apt Release file is the common path)
-dpkg-sig --sign builder okf_*_*.deb        # or debsign / reprepro with the key
+dpkg-sig --sign builder ok-fleet_*_*.deb        # or debsign / reprepro with the key
 ```
 
 nfpm can also sign inline (`rpm.signature.key_file`, `deb.signature.key_file`) if
@@ -71,11 +71,11 @@ owner must:
    `notarytool` and store it in the keychain:
    `xcrun notarytool store-credentials …`.
 3. **Sign** each macOS binary with hardened runtime:
-   `codesign --force --options runtime --timestamp --sign "Developer ID Application: Clouds Sky GmbH (<TEAMID>)" okf`
+   `codesign --force --options runtime --timestamp --sign "Developer ID Application: Clouds Sky GmbH (<TEAMID>)" ok2`
 4. **Re-package and re-checksum** the signed binaries (signing changed the bytes),
    regenerate SBOM subjects and the Homebrew `sha256` values.
 5. **Notarize** the archive/zip and **staple**:
-   `xcrun notarytool submit okf-…-darwin-*.tar.gz --keychain-profile <profile> --wait`
+   `xcrun notarytool submit ok2-…-darwin-*.tar.gz --keychain-profile <profile> --wait`
    then `xcrun stapler staple` (staple the app/zip form Apple accepts).
 6. **Verify on a clean machine**: `spctl -a -vv` / `codesign --verify --deep
    --strict` and confirm no Gatekeeper block on a freshly downloaded artifact.

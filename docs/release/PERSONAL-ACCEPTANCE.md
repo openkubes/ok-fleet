@@ -19,14 +19,14 @@ is missing on the builder), `missing_provenance` empty.
 ## 2. Install rootless and smoke-test
 
 ```sh
-tar -xzf out/run-6-*/release/archives/okf-*-$(go env GOOS)-$(go env GOARCH).tar.gz
-install -m0755 okf ~/.local/bin/okf
-okf --help          # prints: OK Fleet · One Terminal. Any Cluster.
+tar -xzf out/run-6-*/release/archives/ok2-*-$(go env GOOS)-$(go env GOARCH).tar.gz
+install -m0755 ok2 ~/.local/bin/ok2
+ok2 --help          # prints: OK Fleet · One Terminal. Any Cluster.
 ```
 
 ## 3. Accept against your fleet (loopback-free, real clusters, read-only)
 
-Launch `okf` against your four-cluster fleet (ok-infra, ok-ai, ok-mgmt,
+Launch `ok2` against your four-cluster fleet (ok-infra, ok-ai, ok-mgmt,
 ok-shared) and confirm the interactive workflows the Run 5 gate left open for
 live acceptance:
 
@@ -46,7 +46,7 @@ Nothing writes to a cluster or to your kubeconfig.
 # Linux, in the matching container with --network none:
 scripts/release/install-qualify.sh out/run-6-*/release linux-amd64
 # WSL2 (manual, on a real WSL2 Ubuntu): same script; or test the DEB:
-sudo dpkg -i out/run-6-*/release/packages/okf_*_amd64.deb && okf --help && sudo dpkg -r okf
+sudo dpkg -i out/run-6-*/release/packages/ok-fleet_*_amd64.deb && ok2 --help && sudo dpkg -r ok-fleet
 ```
 
 ## 5. Hand back to release

@@ -5,9 +5,9 @@
 # bytes. Needs the owner's Apple credentials — this script creates no identity.
 #
 # Required environment (owner-provided):
-#   OKF_SIGN_IDENTITY   "Developer ID Application: Kubernauts GmbH (TEAMID)"
+#   OK2_SIGN_IDENTITY   "Developer ID Application: Kubernauts GmbH (TEAMID)"
 #                       (the Apple Developer Program membership is Kubernauts GmbH)
-#   OKF_NOTARY_PROFILE  notarytool keychain profile name (from store-credentials)
+#   OK2_NOTARY_PROFILE  notarytool keychain profile name (from store-credentials)
 #
 # Usage: macos-sign.sh <release-dir> <version>
 set -eu
@@ -15,17 +15,17 @@ set -eu
 rel_init
 REL=${1:?usage: macos-sign.sh <release-dir> <version>}
 VERSION=${2:?usage: macos-sign.sh <release-dir> <version>}
-: "${OKF_SIGN_IDENTITY:?set OKF_SIGN_IDENTITY to your Developer ID Application identity}"
-: "${OKF_NOTARY_PROFILE:?set OKF_NOTARY_PROFILE to your notarytool keychain profile}"
+: "${OK2_SIGN_IDENTITY:?set OK2_SIGN_IDENTITY to your Developer ID Application identity}"
+: "${OK2_NOTARY_PROFILE:?set OK2_NOTARY_PROFILE to your notarytool keychain profile}"
 need codesign
 need xcrun
 [ "$(uname -s)" = Darwin ] || die "run on macOS"
 
 for arch in arm64 amd64; do
-    bin="$REL/bin/darwin-$arch/okf"
+    bin="$REL/bin/darwin-$arch/ok2"
     [ -f "$bin" ] || die "missing $bin"
     log "codesign darwin-$arch (hardened runtime)"
-    codesign --force --options runtime --timestamp --sign "$OKF_SIGN_IDENTITY" "$bin"
+    codesign --force --options runtime --timestamp --sign "$OK2_SIGN_IDENTITY" "$bin"
     codesign --verify --strict --verbose=2 "$bin"
 done
 
@@ -38,9 +38,9 @@ python3 "$REL_ROOT/scripts/release/package.py" --binaries "$REL/bin" \
     --docs "$REL_ROOT/LICENSE" "$REL_ROOT/NOTICE" "$REL_ROOT/THIRD-PARTY-NOTICES.md"
 
 for arch in arm64 amd64; do
-    ar="$REL/archives/okf-$VERSION-darwin-$arch.tar.gz"
+    ar="$REL/archives/ok2-$VERSION-darwin-$arch.tar.gz"
     log "notarize $ar"
-    xcrun notarytool submit "$ar" --keychain-profile "$OKF_NOTARY_PROFILE" --wait
+    xcrun notarytool submit "$ar" --keychain-profile "$OK2_NOTARY_PROFILE" --wait
     # Stapling a .tar.gz is not supported; notarization is verified online by
     # Gatekeeper on first run. Staple the app bundle form if one is produced.
 done

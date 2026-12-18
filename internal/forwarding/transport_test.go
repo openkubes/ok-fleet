@@ -300,9 +300,9 @@ func TestOccupiedLocalPortRollsBack(t *testing.T) {
 // Optional visual qualification starts two native loopback tunnel fixtures and
 // delegates PTY capture to the same harness used for the other workflows.
 func TestCaptureNativeForwarding(t *testing.T) {
-	binary, output := os.Getenv("OKF_CAPTURE_BINARY"), os.Getenv("OKF_CAPTURE_OUTPUT")
+	binary, output := os.Getenv("OK2_CAPTURE_BINARY"), os.Getenv("OK2_CAPTURE_OUTPUT")
 	if binary == "" || output == "" {
-		t.Skip("set OKF_CAPTURE_BINARY and OKF_CAPTURE_OUTPUT for the PTY capture")
+		t.Skip("set OK2_CAPTURE_BINARY and OK2_CAPTURE_OUTPUT for the PTY capture")
 	}
 	home := t.TempDir()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: httptestCertificate(t).Leaf.Raw})
@@ -350,11 +350,11 @@ func TestCaptureNativeForwarding(t *testing.T) {
 		return s
 	}
 	a, b := makeServer("ok-infra"), makeServer("ok-ai")
-	python := os.Getenv("OKF_CAPTURE_PYTHON")
+	python := os.Getenv("OK2_CAPTURE_PYTHON")
 	if python == "" {
 		python = "python3"
 	}
-	cmd := exec.CommandContext(ctx, python, "../../scripts/capture-ux.py", "--binary", binary, "--output", output, "--font", os.Getenv("OKF_CAPTURE_FONT"),
+	cmd := exec.CommandContext(ctx, python, "../../scripts/capture-ux.py", "--binary", binary, "--output", output, "--font", os.Getenv("OK2_CAPTURE_FONT"),
 		"--forward-fixtures", a.URL, b.URL, certPath)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

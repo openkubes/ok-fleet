@@ -1,4 +1,4 @@
-# Third-party notices — OK Fleet (okf)
+# Third-party notices — OK Fleet
 
 This binary statically links the Go modules listed below. Each module's license and, where present, NOTICE text is reproduced verbatim. The inventory and SHA-256 digests are regenerated deterministically from the Go module cache by `scripts/release/third-party-notices.py`.
 

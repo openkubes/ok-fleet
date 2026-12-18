@@ -22,7 +22,7 @@ mkdir -p "$OUT"
 } > "$OUT/source.txt"
 
 for platform in $REL_PLATFORMS; do
-    bin="$BIN/$platform/okf"
+    bin="$BIN/$platform/ok2"
     [ -f "$bin" ] || continue
     go version -m "$bin" > "$OUT/$platform.go-build.txt"
 done

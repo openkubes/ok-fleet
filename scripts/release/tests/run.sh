@@ -55,13 +55,13 @@ echo "== import-macos.sh fail-closed =="
 mkdir -p "$TMP/rel"
 expect_fail "missing darwin -> refuse"     sh "$REL/import-macos.sh" "$TMP/rel" "$TMP/none"
 mkdir -p "$TMP/sa/darwin-arm64" "$TMP/sa/darwin-amd64"
-cp "$TMP/adhoc" "$TMP/sa/darwin-arm64/okf"; cp "$TMP/signed" "$TMP/sa/darwin-amd64/okf"
+cp "$TMP/adhoc" "$TMP/sa/darwin-arm64/ok2"; cp "$TMP/signed" "$TMP/sa/darwin-amd64/ok2"
 expect_fail "ad-hoc darwin -> refuse"      sh "$REL/import-macos.sh" "$TMP/rel" "$TMP/sa"
-[ -e "$TMP/rel/bin/darwin-arm64/okf" ] && bad "ad-hoc must not be imported" || ok "ad-hoc not imported"
+[ -e "$TMP/rel/bin/darwin-arm64/ok2" ] && bad "ad-hoc must not be imported" || ok "ad-hoc not imported"
 mkdir -p "$TMP/sb/darwin-arm64" "$TMP/sb/darwin-amd64"
-cp "$TMP/signed" "$TMP/sb/darwin-arm64/okf"; cp "$TMP/signed" "$TMP/sb/darwin-amd64/okf"
+cp "$TMP/signed" "$TMP/sb/darwin-arm64/ok2"; cp "$TMP/signed" "$TMP/sb/darwin-amd64/ok2"
 expect_ok   "both signed -> import ok"     sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
-[ -e "$TMP/relok/bin/darwin-arm64/okf" ] && ok "signed imported into tree" || bad "signed not imported"
+[ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && ok "signed imported into tree" || bad "signed not imported"
 
 echo "== reproducibility baseline gate =="
 . "$REL/lib.sh"
@@ -79,21 +79,55 @@ expect_fail "no identity regex in sign.sh"    grep -q "certificate-identity-rege
 expect_fail "no identity regex in verify.sh"  grep -q "certificate-identity-regexp" "$REL/verify.sh"
 expect_fail "no identity regex in install.sh" grep -q "certificate-identity-regexp" "$ROOT/install.sh"
 expect_fail "no identity regex in workflow"   grep -q "certificate-identity-regexp" "$ROOT/.github/workflows/release.yml"
-expect_fail "no user identity override left"  grep -qE "OKF_COSIGN_IDENTITY|OKF_COSIGN_OIDC_ISSUER" "$ROOT/install.sh"
+expect_fail "no user identity override left"  grep -qE "OK[F2]_COSIGN_IDENTITY|OK[F2]_COSIGN_OIDC_ISSUER" "$ROOT/install.sh"
 
 echo "== installer no-clobber guard =="
-mkdir -p "$TMP/foreignbin"; printf '#!/bin/sh\n' > "$TMP/foreignbin/okf"; chmod +x "$TMP/foreignbin/okf"
-out=$(PATH="$TMP/foreignbin:$PATH" OKF_VERSION=x OKF_BINDIR="$TMP/mybin" sh "$ROOT/install.sh" 2>&1 || true)
-printf '%s' "$out" | grep -q "existing 'okf'" && ok "refuses to overwrite foreign okf" || bad "no-clobber guard"
+mkdir -p "$TMP/foreignbin"; printf '#!/bin/sh\n' > "$TMP/foreignbin/ok2"; chmod +x "$TMP/foreignbin/ok2"
+out=$(PATH="$TMP/foreignbin:$PATH" OK2_VERSION=x OK2_BINDIR="$TMP/mybin" sh "$ROOT/install.sh" 2>&1 || true)
+printf '%s' "$out" | grep -q "existing 'ok2'" && ok "refuses to overwrite foreign ok2" || bad "no-clobber guard"
 
 echo "== workflow fail-closed wiring =="
 WF="$ROOT/.github/workflows/release.yml"
 expect_fail "no legacy source_sha input"      grep -q "inputs.source_sha" "$WF"
-grep -q "app_sha must equal the frozen Run 5 baseline" "$WF" && ok "app_sha asserted == baseline" || bad "app_sha assertion"
+grep -q "app_sha must equal the qualified ok2 app baseline" "$WF" && ok "app_sha asserted == baseline" || bad "app_sha assertion"
 grep -q "tooling_sha has no release scripts" "$WF" && ok "tooling presence asserted" || bad "tooling assertion"
-grep -q "frozen tree dirty after overlay" "$WF" && ok "clean-tree assertion" || bad "clean-tree assertion"
+grep -q "baseline tree dirty after overlay" "$WF" && ok "clean-tree assertion" || bad "clean-tree assertion"
 grep -q "authorize_signing == 'true'" "$WF" && ok "signing gated by authorize_signing" || bad "signing gate"
 grep -q "CI will not produce a signature over darwin bytes it cannot verify" "$WF" && ok "apple_signed fail-closed in CI" || bad "apple fail-closed"
+
+echo "== ok2 rename boundaries (new baseline, command vs package) =="
+# installed command is ok2; package/formula handle is ok-fleet
+grep -q 'target="$bindir/ok2"' "$ROOT/install.sh" && ok "installer target is ok2" || bad "installer target"
+grep -q '^name: "ok-fleet"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm package name ok-fleet" || bad "nfpm name"
+grep -q 'dst: "/usr/bin/ok2"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm installs /usr/bin/ok2" || bad "nfpm bin path"
+grep -q 'bin.install "ok2"' "$ROOT/packaging/homebrew/ok-fleet.rb" && ok "formula installs ok2" || bad "formula bin"
+[ ! -e "$ROOT/packaging/homebrew/okf.rb" ] && ok "legacy okf.rb removed" || bad "legacy okf.rb present"
+# the active baseline is the qualified ok2 app baseline, NOT the retired Run 5 bytes
+grep -q 'REL_COMMIT_EXPECTED="78e71446061e79388deb88e9e6aadcaa23e41530"' "$REL/lib.sh" \
+  && ok "lib pins ok2 app baseline" || bad "lib baseline pin"
+A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
+[ "$A" = "0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65" ] \
+  && ok "active baseline = qualified ok2 digest" || bad "active baseline digest"
+[ "$A" != "6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae" ] \
+  && ok "retired Run 5 digest is NOT the active baseline" || bad "Run5 digest still active"
+# NEGATIVE: no stale okf command/path tokens in the shipped functional tooling
+expect_fail "no /usr/bin/okf path"       grep -rIn --exclude-dir=tests "/usr/bin/okf" "$ROOT/packaging" "$REL"
+expect_fail "no okf bin.install"         grep -rIn 'install "okf"' "$ROOT/packaging"
+expect_fail "no 'command -v okf'"        grep -rIn --exclude-dir=tests "command -v okf" "$REL" "$ROOT/install.sh"
+expect_fail "no okf build output path"   grep -rIn --exclude-dir=tests 'bin/\$platform/okf' "$REL"
+
+echo "== package-install qualification is fail-closed (no silent skip) =="
+# the undefined-`have` bug silently skipped BOTH package blocks; have() is now real
+expect_ok   "have() is defined"             sh -c ". '$REL/lib.sh'; command -v have >/dev/null"
+expect_ok   "have detects a present tool"   sh -c ". '$REL/lib.sh'; have sh"
+expect_fail "have rejects an absent tool"   sh -c ". '$REL/lib.sh'; have definitely_not_a_real_tool_xyz"
+# every package path records an explicit result; none can fall through silently
+grep -q 'FAIL no-package-manager' "$REL/install-qualify.sh" && ok "no-manager host fails closed" || bad "no-manager guard"
+grep -q 'FAIL deb-missing'        "$REL/install-qualify.sh" && ok "missing .deb fails closed"     || bad "deb-missing guard"
+grep -q 'FAIL rpm-missing'        "$REL/install-qualify.sh" && ok "missing .rpm fails closed"     || bad "rpm-missing guard"
+# every DEB/RPM step records PASS or FAIL (no bare '&&' that swallows a failure)
+expect_fail "no silent '&& echo PASS' in install-qualify" \
+  grep -qE '>/dev/null 2>&1 && (smoke|echo "PASS)' "$REL/install-qualify.sh"
 
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"

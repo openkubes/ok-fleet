@@ -22,7 +22,7 @@ func NewStore(path, home string) (Store, error) {
 		if home == "" {
 			return Store{}, errors.New("home directory is unavailable. Use --config to select a fleet file")
 		}
-		path = filepath.Join(home, ".config", "okf", "config.yaml")
+		path = filepath.Join(home, ".config", "ok2", "config.yaml")
 	}
 	if relative, ok := strings.CutPrefix(path, "~/"); ok {
 		if home == "" {
@@ -121,7 +121,7 @@ func (s Store) write(c Config, exclusively bool) error {
 	if err != nil || len(raw) > maxBytes {
 		return errors.New("could not encode the fleet configuration within 64 KiB")
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.Path), ".okf-config-*")
+	f, err := os.CreateTemp(filepath.Dir(s.Path), ".ok2-config-*")
 	if err != nil {
 		return errors.New("could not stage the fleet configuration")
 	}

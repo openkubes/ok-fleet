@@ -21,11 +21,11 @@ cfg="$REL_ROOT/packaging/nfpm/nfpm.yaml"
 cd "$REL_ROOT"   # so relative LICENSE/NOTICE paths resolve
 
 for arch in amd64 arm64; do
-    bin="$BIN/linux-$arch/okf"
+    bin="$BIN/linux-$arch/ok2"
     [ -f "$bin" ] || die "missing binary for linux-$arch"
-    OKF_ARCH="$arch" OKF_BIN="$bin" OKF_VERSION="$VERSION" \
+    OK2_ARCH="$arch" OK2_BIN="$bin" OK2_VERSION="$VERSION" \
         nfpm package -f "$cfg" -p deb -t "$OUT/"
-    OKF_ARCH="$arch" OKF_BIN="$bin" OKF_VERSION="$VERSION" \
+    OK2_ARCH="$arch" OK2_BIN="$bin" OK2_VERSION="$VERSION" \
         nfpm package -f "$cfg" -p rpm -t "$OUT/"
     log "packaged linux-$arch (deb, rpm)"
 done

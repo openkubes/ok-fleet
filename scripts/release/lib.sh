@@ -2,7 +2,7 @@
 # Shared helpers for the OK Fleet release pipeline. POSIX sh. No bashisms.
 # Sourced, never executed. Fail-closed: callers set `set -eu` via rel_init.
 
-REL_COMMIT_EXPECTED="0da273f38640d8e5f8cde4b9702ba36ca7209435"
+REL_COMMIT_EXPECTED="78e71446061e79388deb88e9e6aadcaa23e41530"
 REL_GO_VERSION="go1.27.5"
 REL_PLATFORMS="darwin-arm64 darwin-amd64 linux-arm64 linux-amd64"
 
@@ -28,6 +28,12 @@ need() {
     command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"
 }
 
+# Non-fatal presence check (used to select which package manager is native to
+# the host). Returns success if the tool is on PATH, failure otherwise.
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
+
 # sha256 of a file, bare hex, portable across coreutils and BSD.
 rel_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -37,7 +43,17 @@ rel_sha256() {
     fi
 }
 
-# Assert the working tree is the exact frozen commit and is clean.
+# Add a path to the repo's LOCAL git exclude (.git/info/exclude) if absent, so
+# untracked build output does not register as a tree modification for buildvcs.
+# Never tracked or committed; a safe no-op outside a git repository.
+rel_git_exclude() {
+    [ -n "${1:-}" ] || return 0
+    _x=$(git -C "$REL_ROOT" rev-parse --git-path info/exclude 2>/dev/null) || return 0
+    [ -n "$_x" ] || return 0
+    grep -qxF "$1" "$_x" 2>/dev/null || printf '%s\n' "$1" >> "$_x"
+}
+
+# Assert the working tree is the exact qualified ok2 app baseline commit and is clean.
 rel_assert_source() {
     need git
     commit=$(git -C "$REL_ROOT" rev-parse HEAD)
@@ -45,7 +61,7 @@ rel_assert_source() {
         die "working tree is dirty; release builds require a clean checkout"
     if [ "${REL_ALLOW_ANY_COMMIT:-0}" != "1" ]; then
         [ "$commit" = "$REL_COMMIT_EXPECTED" ] ||
-            die "HEAD $commit != frozen baseline $REL_COMMIT_EXPECTED (set REL_ALLOW_ANY_COMMIT=1 to override for a later approved SHA)"
+            die "HEAD $commit != qualified ok2 app baseline $REL_COMMIT_EXPECTED (set REL_ALLOW_ANY_COMMIT=1 to override for a later approved SHA)"
     fi
     REL_COMMIT=$commit
     REL_EPOCH=$(git -C "$REL_ROOT" show -s --format=%ct HEAD)
@@ -72,7 +88,7 @@ rel_assert_toolchain() {
 rel_assert_baseline() {
     _want=$(awk -v p="$2" '$2==p {print $1}' "$1")
     [ -n "$_want" ] || die "no baseline digest for $2 in $1"
-    [ "$3" = "$_want" ] || die "REPRODUCIBILITY GATE FAILED for $2: built $3 != frozen baseline $_want — refusing to ship a binary that is not byte-identical to the qualified Run 5 artifact"
+    [ "$3" = "$_want" ] || die "REPRODUCIBILITY GATE FAILED for $2: built $3 != qualified ok2 app baseline $_want — refusing to ship a binary that is not byte-identical to the qualified ok2 baseline artifact"
 }
 
 # Write SHA256SUMS over the given files, relative to $1, deterministically.
