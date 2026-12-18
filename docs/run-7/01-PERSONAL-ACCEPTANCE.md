@@ -36,12 +36,17 @@ Press `:` to open the command palette, type `topology`, Enter. Keys in the view:
 | `Space` | play / pause the animation |
 | `]` / `[` | next / previous scenario |
 | `→` (or `l`, `.`) | step one frame (pauses) |
+| `c` | toggle colour / monochrome |
 | `↑` / `↓` | scroll |
 | `Esc` | back to the fleet dashboard |
 | `q` | quit |
 
-Toggle monochrome (`ok2 --ascii` / your terminal's monochrome mode or a no-color
-profile) to confirm nothing depends on colour.
+The view is rendered with bordered cards, side-by-side cluster columns that wrap
+to your terminal width, state-coloured pod tiles, and adaptive light/dark. A
+prominent **FIXTURE PLAYBACK** banner marks that no cluster is being observed.
+Press `c` to switch to monochrome and confirm nothing depends on colour (state is
+always carried by a glyph as well). Very narrow terminals fall back to a plain
+monochrome-safe layout.
 
 ## 3. Accept each scenario (maps to the acceptance matrix)
 
