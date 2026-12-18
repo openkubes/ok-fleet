@@ -110,3 +110,25 @@ func TestExplorerGuardExactResources(t *testing.T) {
 		t.Fatal("list, scoped detail or discovery policy did not match contract")
 	}
 }
+
+func TestMetricsGuardAllowsOnlyReviewedResourceShapes(t *testing.T) {
+	host, err := url.Parse("https://unit.invalid/p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := readPolicy{origin: *host, explorer: true}
+	for _, path := range []string{
+		"/p/apis/metrics.k8s.io/v1beta1/deployments", "/p/apis/metrics.k8s.io/v1beta1/nodes/node-a",
+		"/p/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/demo/log", "/p/apis/metrics.k8s.io/v1beta2/nodes",
+		"/p/apis/metrics.k8s.io/v1beta1/namespaces/Ops/pods", "/p/apis/metrics.k8s.io/v1beta1/pods/demo",
+	} {
+		if g.metricRoute(path, "") || g.metricRoute(path, "limit=250") {
+			t.Fatalf("unexpected metrics route accepted: %s", path)
+		}
+	}
+	if !g.metricRoute("/p/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/demo", "") ||
+		!g.metricRoute("/p/apis/metrics.k8s.io/v1beta1/nodes", "limit=250") ||
+		g.metricRoute("/p/apis/metrics.k8s.io/v1beta1/pods", "limit=250&watch=true") {
+		t.Fatal("metrics guard does not match the read-only envelope")
+	}
+}

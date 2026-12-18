@@ -2,7 +2,7 @@ name: OK Fleet fixture verification
 
 on:
   push:
-    branches: [main, 'wp01/**', 'wp02/**', 'wp03/**']
+    branches: [main, 'wp01/**', 'wp02/**', 'wp03/**', 'wp04/**']
   pull_request:
 
 permissions:

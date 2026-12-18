@@ -1,4 +1,4 @@
-# OK Fleet · Run 3
+# OK Fleet · Run 4
 
 One Terminal. Any Cluster.
 
@@ -49,3 +49,11 @@ Static tokens and client certificates with keys are supported. Secret file refer
 Press `x` to browse Pods, or select a resource in the command palette. Use `[` and `]` for Pods, Nodes, Deployments, Services, Namespaces and CRDs. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. Press `n` in a namespaced view to enter a namespace. A blank entry requests all namespaces. A forbidden list remains visible as a forbidden result. Use `r` to refresh and Esc to return.
 
 For an approved custom resource, provide `--allow-crd GROUP/VERSION/RESOURCE@namespaced` or `@cluster`. In a CRD detail, select a served version and press `v` to browse allowed instances. A custom-resource instance exposes only identity and creation time. If definitions are forbidden, configured groups can use their version discovery endpoints for a metadata-only catalog. Kubernetes RBAC must also grant each selected resource and scope.
+
+## Metrics, sorting and filters
+
+Pods and Nodes use the optional Kubernetes Metrics API. CPU is displayed in millicores and memory working set in Mi/Gi. Pod ratios use the ratio of sums across currently running application containers and restartable init sidecars. One-shot init and ephemeral containers are separate in details. Pod-level budgets and overhead are shown separately from observed-container totals.
+
+Press `m` to toggle the Pod operations and absolute metrics presets. Press `s` for the sort column and `d` inside the sort menu to switch direction. Press `/` to filter by name, namespace or status, `p` for quick filters and `w` to toggle columns. Use `--near-limit` to set the threshold, which defaults to 90%. Filters and numeric ordering use normalized, unrounded values, and missing values always sort last. Use `[` and `]` in Pod details to select a container.
+
+The dashboard weights node and fleet utilization by allocatable resources over matching observed nodes. Counts display reading coverage, and asterisks mark partial utilization. Metrics age out at 60 seconds. A tilde marks a displayed last-known value. Stale values are excluded from current numeric filters and fleet aggregation. Use the already scoped read-only session to refresh a resource view with `r`.

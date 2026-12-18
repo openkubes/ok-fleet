@@ -144,7 +144,7 @@ type PollResult struct {
 }
 
 func (p Poll) Run(ctx context.Context) PollResult {
-	summary, err := p.session.Summary(ctx)
+	summary, err := p.session.FleetSummary(ctx)
 	return PollResult{poll: p, Summary: summary, Err: err}
 }
 

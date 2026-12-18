@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/openkubes/ok-fleet/internal/metrics"
 	"github.com/openkubes/ok-fleet/internal/resource"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -16,14 +17,18 @@ import (
 )
 
 type Inventory struct {
-	Objects   []resource.Object
-	State     State
-	Truncated bool
+	Objects     []resource.Object
+	PodMetrics  metrics.Feed
+	NodeMetrics NodeFeed
+	State       State
+	Truncated   bool
 }
 
 type Details struct {
-	Object resource.Object
-	State  State
+	Object      resource.Object
+	PodMetrics  metrics.Feed
+	NodeMetrics NodeFeed
+	State       State
 }
 
 const Replaced State = "Object changed. Refresh the list."
@@ -96,6 +101,34 @@ func (c *Client) Inventory(ctx context.Context, collection resource.Collection, 
 		return inventory(fetch, d, scope, customObject)
 	}
 	return Inventory{State: Unexpected}
+}
+
+func (c *Client) InventoryWithMetrics(ctx context.Context, collection resource.Collection, scope resource.Scope) Inventory {
+	out := c.Inventory(ctx, collection, scope)
+	if len(out.Objects) == 0 {
+		return out
+	}
+	switch collection.Kind {
+	case resource.Pods:
+		out.PodMetrics = c.podFeed(ctx, scope)
+	case resource.Nodes:
+		out.NodeMetrics = c.nodeFeed(ctx)
+	}
+	return out
+}
+
+func (c *Client) ObjectWithMetrics(ctx context.Context, collection resource.Collection, key resource.Key) Details {
+	out := c.Object(ctx, collection, key)
+	if out.State != Responded {
+		return out
+	}
+	switch collection.Kind {
+	case resource.Pods:
+		out.PodMetrics = c.podUsage(ctx, key)
+	case resource.Nodes:
+		out.NodeMetrics = c.nodeFeed(ctx)
+	}
+	return out
 }
 
 func (c *Client) Object(ctx context.Context, collection resource.Collection, key resource.Key) Details {
@@ -212,6 +245,11 @@ func field(label, value string) resource.Field { return resource.Field{Label: la
 
 func podObject(p corev1.Pod) resource.Object {
 	out := object(p.ObjectMeta, string(p.Status.Phase), field("Node", p.Spec.NodeName))
+	if p.Spec.Resources != nil {
+		out.Budget = budget(*p.Spec.Resources)
+	}
+	out.Overhead = amounts(p.Spec.Overhead)
+	out.Unhealthy = p.Status.Phase == corev1.PodFailed
 	out.Containers = appendContainers(out.Containers, p.Spec.InitContainers, p.Status.InitContainerStatuses, "Init")
 	out.Containers = appendContainers(out.Containers, p.Spec.Containers, p.Status.ContainerStatuses, "App")
 	for _, c := range p.Spec.EphemeralContainers {
@@ -228,8 +266,13 @@ func podObject(p corev1.Pod) resource.Object {
 		}
 		restarts += int64(c.Restarts)
 	}
+	out.Restarts = restarts
 	out.Fields = append(out.Fields, field("Ready", fmt.Sprintf("%d/%d", ready, total)), field("Restarts", fmt.Sprint(restarts)))
 	for _, condition := range p.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			out.Ready = condition.Status == corev1.ConditionTrue
+			out.Unhealthy = out.Unhealthy || condition.Status == corev1.ConditionFalse && p.Status.Phase != corev1.PodSucceeded
+		}
 		out.Fields = append(out.Fields, field("Condition "+string(condition.Type), string(condition.Status)))
 	}
 	return out
@@ -241,7 +284,9 @@ func appendContainers(rows []resource.Container, specs []corev1.Container, statu
 		if role == "Init" && spec.RestartPolicy != nil && *spec.RestartPolicy == corev1.ContainerRestartPolicyAlways {
 			kind = "Sidecar"
 		}
-		rows = append(rows, container(spec.Name, kind, statuses))
+		c := container(spec.Name, kind, statuses)
+		c.Budget = budget(spec.Resources)
+		rows = append(rows, c)
 	}
 	return rows
 }
@@ -280,7 +325,10 @@ func nodeObject(n corev1.Node) resource.Object {
 			}
 		}
 	}
-	return object(n.ObjectMeta, state, fields...)
+	out := object(n.ObjectMeta, state, fields...)
+	out.Allocatable = amounts(n.Status.Allocatable)
+	out.Unhealthy = state == "Not ready"
+	return out
 }
 
 func deploymentObject(d appsv1.Deployment) resource.Object {
@@ -377,4 +425,19 @@ func (c *Client) discoverCustom(ctx context.Context, failure State) Inventory {
 		}
 	}
 	return out
+}
+
+func amounts(list corev1.ResourceList) resource.Amounts {
+	var out resource.Amounts
+	if q, ok := list[corev1.ResourceCPU]; ok {
+		out.CPU = q.String()
+	}
+	if q, ok := list[corev1.ResourceMemory]; ok {
+		out.Memory = q.String()
+	}
+	return out
+}
+
+func budget(r corev1.ResourceRequirements) resource.Budget {
+	return resource.Budget{Request: amounts(r.Requests), Limit: amounts(r.Limits)}
 }

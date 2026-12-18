@@ -17,6 +17,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
@@ -27,6 +28,8 @@ func TestContextKeysRequireSeparateConfirmation(t *testing.T) {
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		switch {
+		case strings.Contains(r.URL.Path, "metrics.k8s.io"):
+			w.WriteHeader(404)
 		case strings.HasSuffix(r.URL.Path, "/nodes"):
 			fmt.Fprint(w, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/deployments"):
@@ -87,7 +90,7 @@ contexts:
 	_, poll := m.Update(connect())
 	m.Update(poll())
 	result := ansi.Strip(m.View().Content)
-	if requests.Load() != 3 || !strings.Contains(result, "Trusted this session") ||
+	if requests.Load() != 4 || !strings.Contains(result, "Trusted this session") ||
 		!strings.Contains(result, "API responded") || !strings.Contains(result, "v1.37.4") {
 		t.Fatalf("unexpected trusted state: %s", result)
 	}
@@ -98,7 +101,7 @@ contexts:
 		t.Fatal("rescan exposed an obsolete review or kept session trust")
 	}
 	m.Update(rescan())
-	if requests.Load() != 3 || m.monitor.Count() != 0 {
+	if requests.Load() != 4 || m.monitor.Count() != 0 {
 		t.Fatal("rescan contacted the API or renewed trust")
 	}
 }
@@ -122,6 +125,8 @@ func TestResourceRefreshKeepsIdentityAndDiscardsOldReply(t *testing.T) {
 		}},
 		selected: 1,
 	}
+	m.rebuildTable()
+	m.browser.selected = 1
 	m.resourceSeq = 2
 	old := resourceReply{seq: 1, target: e.ID, inventory: kube.Inventory{State: kube.Forbidden}}
 	m.applyResource(old)
@@ -133,7 +138,20 @@ func TestResourceRefreshKeepsIdentityAndDiscardsOldReply(t *testing.T) {
 		{Key: resource.Key{UID: "uid-a", Name: "demo", Namespace: "ops"}},
 	}}}
 	m.applyResource(next)
-	if m.browser.selected != 0 || m.browser.inventory.Objects[0].UID != "uid-b" {
+	if m.browser.table[m.browser.selected].UID != "uid-b" {
 		t.Fatal("refresh did not preserve the selected UID")
+	}
+}
+
+func TestNarrowTableKeepsNameWhileColumnsScroll(t *testing.T) {
+	columns := []tableColumn{{query.Namespace, "NS", 8}, {query.Name, "NAME", 12},
+		{query.CPU, "CPU", 8}, {query.Memory, "MEM", 8}, {query.MemByLimit, "%M/L", 8}}
+	first, more := visibleColumns(columns, 34, 0)
+	if !more || len(first) != 3 || first[0].id != query.Name || first[1].id != query.Namespace {
+		t.Fatalf("unexpected initial viewport: %+v", first)
+	}
+	last, more := visibleColumns(columns, 34, 3)
+	if more || len(last) != 2 || last[0].id != query.Name || last[1].id != query.MemByLimit {
+		t.Fatalf("name or final metric column lost after scrolling: %+v", last)
 	}
 }

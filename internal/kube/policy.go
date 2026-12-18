@@ -38,7 +38,7 @@ func (g readPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Host != "" && req.Host != g.origin.Host ||
 		req.RequestURI != "" || req.Body != nil && req.Body != http.NoBody ||
 		req.Close || len(req.TransferEncoding) != 0 || len(req.Trailer) != 0 ||
-		!g.routes.allows(u.Path, u.RawQuery) && (!g.explorer || !g.inventoryRoute(u.Path, u.RawQuery)) {
+		!g.routes.allows(u.Path, u.RawQuery) && (!g.explorer || !g.inventoryRoute(u.Path, u.RawQuery) && !g.metricRoute(u.Path, u.RawQuery)) {
 		return nil, errors.New("request outside the read-only fleet policy")
 	}
 	for name := range req.Header {

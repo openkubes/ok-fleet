@@ -55,6 +55,7 @@ type Model struct {
 	browser        *resourceView
 	resourceSeq    uint64
 	resourceCancel context.CancelFunc
+	nearLimit      int64
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -70,7 +71,7 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 	return &Model{
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
-		width: 100, height: 28, notes: make(map[fleet.ID]string),
+		width: 100, height: 28, nearLimit: 90, notes: make(map[fleet.ID]string),
 	}
 }
 
@@ -88,6 +89,8 @@ type approved struct {
 }
 
 type tick struct{}
+
+func (m *Model) SetNearLimit(value int64) { m.nearLimit = value }
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.discover(), clockTick(), tea.RequestBackgroundColor)
@@ -182,6 +185,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.schedule()
 	case tick:
+		if b := m.browser; b != nil && !b.inside && !b.expire.IsZero() && !m.now().Before(b.expire) {
+			m.rebuildTable()
+		}
 		return m, tea.Batch(clockTick(), m.schedule())
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
@@ -363,6 +369,13 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 		m.filter, cmd = m.filter.Update(msg)
 		if m.filter.Value() != old {
 			m.updateRows()
+		}
+	case m.screen == dashboard && m.browser != nil && m.browser.filter.Focused():
+		before := m.browser.filter.Value()
+		m.browser.filter, cmd = m.browser.filter.Update(msg)
+		if m.browser.filter.Value() != before {
+			m.browser.options.Text = m.browser.filter.Value()
+			m.rebuildTable()
 		}
 	case m.screen == dashboard && m.browser != nil && m.browser.editNamespace:
 		m.browser.namespaceInput, cmd = m.browser.namespaceInput.Update(msg)

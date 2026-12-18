@@ -5,25 +5,35 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 type resourceView struct {
-	collection                     resource.Collection
-	scope                          resource.Scope
-	inventory                      kube.Inventory
-	details                        kube.Details
-	selected, scroll, custom       int
-	loading, inside, editNamespace bool
-	namespaceInput                 textinput.Model
-	message                        string
+	collection                         resource.Collection
+	scope                              resource.Scope
+	inventory                          kube.Inventory
+	details                            kube.Details
+	selected, scroll, custom           int
+	loading, inside, editNamespace     bool
+	namespaceInput                     textinput.Model
+	message                            string
+	table                              []query.Row
+	options                            query.Options
+	expire                             time.Time
+	filter                             textinput.Model
+	absolute                           bool
+	hidden                             map[query.Column]bool
+	menu                               tableMenu
+	menuIndex, container, columnOffset int
 }
 
 type resourceReply struct {
@@ -51,6 +61,8 @@ func (m *Model) resetResource() {
 	m.stopResource()
 	if m.browser != nil {
 		m.browser.inventory = kube.Inventory{}
+		m.browser.table = nil
+		m.browser.expire = time.Time{}
 		m.browser.details = kube.Details{}
 		m.browser.selected, m.browser.scroll, m.browser.custom = 0, 0, 0
 		m.browser.loading, m.browser.inside = false, false
@@ -71,10 +83,19 @@ func (m *Model) openResource(collection resource.Collection) tea.Cmd {
 	if m.browser == nil {
 		input := textinput.New()
 		input.Prompt, input.CharLimit = "Namespace  ", 63
-		m.browser = &resourceView{namespaceInput: input}
+		filter := textinput.New()
+		filter.Prompt, filter.Placeholder, filter.CharLimit = "Filter  ", "name, namespace, status", 128
+		filter.SetWidth(26)
+		m.browser = &resourceView{namespaceInput: input, filter: filter, hidden: make(map[query.Column]bool),
+			options: query.Options{Sort: query.Name, NearLimit: m.nearLimit}}
 		m.setDefaultScope()
 	}
 	m.detail, m.sidebar = false, false
+	if m.browser.collection.Kind != collection.Kind {
+		m.browser.options.Sort, m.browser.options.Descending, m.browser.options.Quick = query.Name, false, query.None
+		m.browser.hidden = make(map[query.Column]bool)
+		m.browser.columnOffset = 0
+	}
 	m.browser.collection = collection
 	return m.loadResource(false)
 }
@@ -97,19 +118,19 @@ func (m *Model) loadResource(keep bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.resourceCancel = cancel
 	b.loading, b.message = true, ""
-	if b.inside && b.inventory.Objects[b.selected].UID == "" {
+	if b.inside && b.table[b.selected].UID == "" {
 		b.inside = false
 	}
 	seq, collection, scope := m.resourceSeq, b.collection, b.scope
 	if b.inside {
-		key := b.inventory.Objects[b.selected].Key
+		key := b.table[b.selected].Key
 		return func() tea.Msg {
-			d, err := s.Object(ctx, collection, key)
+			d, err := s.ObjectWithMetrics(ctx, collection, key)
 			return resourceReply{seq: seq, target: id, details: &d, err: err}
 		}
 	}
 	return func() tea.Msg {
-		inventory, err := s.Inventory(ctx, collection, scope)
+		inventory, err := s.InventoryWithMetrics(ctx, collection, scope)
 		return resourceReply{seq: seq, target: id, inventory: inventory, err: err}
 	}
 }
@@ -131,24 +152,20 @@ func (m *Model) applyResource(r resourceReply) {
 	}
 	if r.details != nil {
 		b.details = *r.details
+		b.container = min(b.container, max(0, len(b.details.Object.Containers)-1))
 		return
 	}
-	before := resource.Key{}
-	if len(b.inventory.Objects) != 0 {
-		before = b.inventory.Objects[b.selected].Key
-	}
-	b.inventory, b.selected = r.inventory, 0
-	for i, row := range b.inventory.Objects {
-		if row.Key == before {
-			b.selected = i
-			break
-		}
-	}
+	b.inventory = r.inventory
+	m.rebuildTable()
+
 }
 
 func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	b := m.browser
 	k := msg.String()
+	if command, handled := m.tableKey(msg); handled {
+		return command, true
+	}
 	if b.editNamespace {
 		switch k {
 		case "esc":
@@ -184,6 +201,11 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		if k == "[" {
 			delta = -1
 		}
+		if b.inside && len(b.details.Object.Containers) > 0 {
+			b.container = min(max(0, b.container+delta), len(b.details.Object.Containers)-1)
+			b.scroll = 0
+			return nil, true
+		}
 		if b.inside && len(b.details.Object.Customs) > 0 {
 			b.custom = min(max(0, b.custom+delta), len(b.details.Object.Customs)-1)
 			return nil, true
@@ -199,6 +221,7 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.stopResource()
 			b.inside, b.loading = false, false
 			b.scroll = 0
+			m.rebuildTable()
 		} else if b.collection.Kind == resource.Custom {
 			return m.openResource(resource.Collection{Kind: resource.Definitions}), true
 		} else {
@@ -219,18 +242,18 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			_, width := m.cols()
 			b.scroll = min(max(0, b.scroll+delta), max(0, len(m.objectLines(width))-m.panelHeight()+2))
 		} else {
-			b.selected = min(max(0, b.selected+delta), max(0, len(b.inventory.Objects)-1))
+			b.selected = min(max(0, b.selected+delta), max(0, len(b.table)-1))
 		}
 		return nil, true
 	case "enter":
 		if m.monitor.Session(m.activeID()) == nil {
 			return nil, false
 		}
-		if !b.inside && !b.loading && len(b.inventory.Objects) != 0 {
-			row := b.inventory.Objects[b.selected]
-			b.inside, b.scroll, b.custom, b.details = true, 0, 0, kube.Details{}
+		if !b.inside && !b.loading && len(b.table) != 0 {
+			row := b.table[b.selected]
+			b.inside, b.scroll, b.custom, b.container, b.details = true, 0, 0, 0, kube.Details{}
 			if row.UID == "" && len(row.Customs) > 0 {
-				b.details = kube.Details{State: kube.Responded, Object: row}
+				b.details = kube.Details{State: kube.Responded, Object: row.Object}
 				return nil, true
 			}
 			return m.loadResource(true), true
@@ -252,8 +275,8 @@ func (m *Model) resourceScopeLabel() string {
 	if !d.Namespaced {
 		return "cluster-wide"
 	}
-	if b.inside && len(b.inventory.Objects) > 0 {
-		return "ns " + b.inventory.Objects[b.selected].Namespace
+	if b.inside && len(b.table) > 0 {
+		return "ns " + b.table[b.selected].Namespace
 	}
 	if b.scope.Namespace != "" {
 		return "ns " + b.scope.Namespace
@@ -297,29 +320,23 @@ func (m *Model) resourceLines(width, height int) []string {
 	if state != kube.Responded {
 		out = append(out, "Partial · previously read objects")
 	}
-	nameWidth := max(12, width/2)
-	nsWidth := max(8, width/5)
-	out = append(out, "", m.muted("   "+cell("NAME", nameWidth)+cell("NAMESPACE", nsWidth)+"STATUS"))
-	count := max(1, height-len(out))
-	start, end := selectedRange(b.selected, len(b.inventory.Objects), count)
-	for i := start; i < end; i++ {
-		row := b.inventory.Objects[i]
-		line := cell(row.Name, nameWidth) + cell(row.Namespace, nsWidth) + safe(row.Status)
-		if i == b.selected {
-			out = append(out, m.accent(" › "+line))
-		} else {
-			out = append(out, "   "+line)
-		}
+	if b.menu != noMenu {
+		return append(out, m.tableMenuLines(max(1, height-len(out)))...)
 	}
-	return out
+	out = append(out, m.tableSummary(width)...)
+	if len(b.table) == 0 {
+		return append(out, "No objects match the active filters.")
+	}
+	return append(out, m.tableLines(width, max(1, height-len(out)))...)
+
 }
 
 func (m *Model) objectLines(width int) []string {
 	b := m.browser
-	if len(b.inventory.Objects) == 0 {
+	if len(b.table) == 0 {
 		return []string{"No selected object"}
 	}
-	out := []string{m.accent("DETAILS  ·  " + safe(b.inventory.Objects[b.selected].Name)), ""}
+	out := []string{m.accent("DETAILS  ·  " + safe(b.table[b.selected].Name)), ""}
 	switch {
 	case b.loading:
 		out = append(out, "Loading resource details…")
@@ -334,6 +351,7 @@ func (m *Model) objectLines(width int) []string {
 		for _, f := range o.Fields {
 			out = append(out, safe(f.Label)+"  "+safe(f.Value))
 		}
+		out = append(out, m.metricDetails(width)...)
 		if len(o.Containers) > 0 {
 			out = append(out, "", "CONTAINERS")
 		}
@@ -357,6 +375,12 @@ func (m *Model) objectLines(width int) []string {
 
 func (m *Model) resourceFooter() string {
 	b := m.browser
+	if b.filter.Focused() {
+		return "Enter Apply filter   Esc Clear"
+	}
+	if b.menu != noMenu {
+		return "↑ ↓ Select   Enter Apply   d Direction   Esc Back"
+	}
 	if b.editNamespace {
 		return "Enter Apply scope   Esc Cancel"
 	}
@@ -364,7 +388,7 @@ func (m *Model) resourceFooter() string {
 		if len(b.details.Object.Customs) > 0 {
 			return "[ ] Version   v Browse instances   r Retry   Esc Back"
 		}
-		return "↑ ↓ Scroll   r Retry   f Fullscreen   Esc Back"
+		return "[ ] Container   ↑ ↓ Scroll   r Retry   Esc Back"
 	}
-	return "[ ] Resource   n Namespace   Enter Details   r Retry   Esc Back"
+	return "Enter Details   / Filter   s Sort   p Quick   m Metrics   w Columns   ← → Scroll"
 }

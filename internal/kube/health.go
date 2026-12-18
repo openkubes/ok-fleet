@@ -4,6 +4,10 @@ import (
 	"context"
 	"net/url"
 	"time"
+
+	"github.com/openkubes/ok-fleet/internal/metrics"
+	"github.com/openkubes/ok-fleet/internal/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -29,17 +33,55 @@ func (e Evidence) Complete() bool {
 type Summary struct {
 	Connection         Result
 	Nodes, Deployments Evidence
+	Utilization        metrics.NodeReport
 }
 
 func (c *Client) Summary(ctx context.Context) Summary {
+	return c.summary(ctx, false)
+}
+
+func (c *Client) FleetSummary(ctx context.Context) Summary {
+	return c.summary(ctx, true)
+}
+
+func (c *Client) summary(ctx context.Context, withMetrics bool) Summary {
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
 	out := Summary{Connection: c.Probe(ctx)}
-	if out.Connection.State == Responded {
-		out.Nodes = listEvidence(ctx, c, c.routes.nodes, "NodeList", "v1", nodeSignal)
-		out.Deployments = listEvidence(ctx, c, c.routes.deployments, "DeploymentList", "apps/v1",
-			func(d deployment) (string, signal) { return deploymentSignal(d, c.namespace) })
+	if out.Connection.State != Responded {
+		return out
 	}
+	var observed []node
+	out.Nodes = listEvidence(ctx, c, c.routes.nodes, "NodeList", "v1", func(n node) (string, signal) {
+		if withMetrics {
+			observed = append(observed, n)
+		}
+		return nodeSignal(n)
+	})
+	out.Deployments = listEvidence(ctx, c, c.routes.deployments, "DeploymentList", "apps/v1",
+		func(d deployment) (string, signal) { return deploymentSignal(d, c.namespace) })
+	if !withMetrics {
+		return out
+	}
+	f := c.nodeFeed(ctx)
+	out.Utilization.FeedState = string(f.State)
+	out.Utilization.Complete = out.Nodes.Read == Responded && !out.Nodes.Truncated && f.State == Responded && !f.Partial
+	now := time.Now()
+	seen := make(map[string]bool)
+	for _, n := range observed {
+		if n.Metadata.Name == "" || seen[n.Metadata.Name] {
+			out.Utilization.Expected++
+			out.Utilization.Complete = false
+			continue
+		}
+		seen[n.Metadata.Name] = true
+		out.Utilization.Add(resource.Object{
+			Created:     n.Metadata.CreationTimestamp.Time,
+			Allocatable: n.Status.Allocatable,
+		}, f.Samples[n.Metadata.Name], now)
+	}
+	u := &out.Utilization
+	u.Complete = u.Complete && u.Expected > 0 && u.CPU.Observed == u.Expected && u.Memory.Observed == u.Expected
 	return out
 }
 
@@ -111,10 +153,12 @@ func listEvidence[T any](ctx context.Context, c *Client, route, kind, version st
 
 type node struct {
 	Metadata struct {
-		UID string `json:"uid"`
+		UID, Name         string
+		CreationTimestamp metav1.Time
 	} `json:"metadata"`
 	Status struct {
-		Conditions []struct {
+		Allocatable resource.Amounts
+		Conditions  []struct {
 			Type, Status string
 		} `json:"conditions"`
 	} `json:"status"`

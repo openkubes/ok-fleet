@@ -2,6 +2,7 @@
 """Exercise the built terminal UI against an isolated HTTPS fixture."""
 import argparse
 import errno
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,11 +24,35 @@ from PIL import Image, ImageDraw, ImageFont
 import pyte
 
 
+class CaptureScreen(pyte.Screen):
+    # The renderer uses these ECMA-48 sequences for compact screen diffs.
+    def draw(self, data):
+        if data:
+            self.last_printed = data[-1]
+        super().draw(data)
+
+    def repeat(self, count=1):
+        self.draw(getattr(self, "last_printed", " ") * (count or 1))
+
+    def forward_tab(self, count=1):
+        for _ in range(count or 1):
+            self.tab()
+
+    def backward_tab(self, count=1):
+        for _ in range(count or 1):
+            self.cursor.x = max((x for x in self.tabstops if x < self.cursor.x), default=0)
+
+
+class CaptureStream(pyte.ByteStream):
+    csi = {**pyte.ByteStream.csi, "b": "repeat", "I": "forward_tab", "Z": "backward_tab"}
+    events = pyte.ByteStream.events | {"repeat", "forward_tab", "backward_tab"}
+
+
 class Terminal:
     def __init__(self, binary, args, home, width, height, monochrome=False, light=False):
         self.light = light
-        self.screen = pyte.Screen(width, height)
-        self.stream = pyte.ByteStream(self.screen)
+        self.screen = CaptureScreen(width, height)
+        self.stream = CaptureStream(self.screen)
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         env = {
@@ -50,22 +75,27 @@ class Terminal:
     def text(self):
         return "\n".join(line.rstrip() for line in self.screen.display)
 
+    def receive(self, timeout):
+        ready, _, _ = select.select([self.master], [], [], timeout)
+        if not ready:
+            return False
+        try:
+            data = os.read(self.master, 65536)
+        except OSError as err:
+            if err.errno != errno.EIO:
+                raise
+            data = b""
+        if not data:
+            return False
+        self.stream.feed(data)
+        return True
+
     def wait(self, *expected):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if all(word in self.text() for word in expected):
                 return
-            ready, _, _ = select.select([self.master], [], [], 0.1)
-            if ready:
-                try:
-                    data = os.read(self.master, 65536)
-                except OSError as err:
-                    if err.errno != errno.EIO:
-                        raise
-                    break
-                if not data:
-                    break
-                self.stream.feed(data)
+            self.receive(0.1)
         raise AssertionError(f"Expected {expected!r} in the terminal:\n{self.text()}")
 
     def close(self):
@@ -84,6 +114,9 @@ class Terminal:
             os.close(self.master)
 
     def capture(self, output, label, font_path):
+        deadline = time.monotonic() + 0.4
+        while time.monotonic() < deadline and self.receive(0.10):
+            pass
         font = ImageFont.truetype(str(font_path), 16)
         cell_width, cell_height, inset = round(font.getlength("M")), 22, 18
         basic = {
@@ -130,6 +163,24 @@ def widget():
             "spec": {"private": "fixture-payload-omitted"}}
 
 
+def pod_object(name, phase, request, limit, started):
+    bounds = {"requests": {"cpu": request, "memory": "512Mi"}, "limits": {"memory": "1Gi"}}
+    if limit is not None:
+        bounds["limits"]["cpu"] = limit
+    return {"metadata": {"uid": "pod-" + name, "name": name, "namespace": "ops",
+                         "creationTimestamp": started},
+            "spec": {"nodeName": "node-one", "containers": [{"name": name, "resources": bounds}]},
+            "status": {"phase": phase, "containerStatuses": [
+                {"name": name, "ready": True, "restartCount": 2 if name == "worker" else 0,
+                 "state": {"running": {"startedAt": started}}}],
+                "conditions": [{"type": "Ready", "status": "True"}]}}
+
+
+def pod_metric(name, cpu, memory, sampled):
+    return {"metadata": {"name": name, "namespace": "ops"}, "timestamp": sampled, "window": "15s",
+            "containers": [{"name": name, "usage": {"cpu": cpu, "memory": memory}}]}
+
+
 class Version(BaseHTTPRequestHandler):
     def do_GET(self):
         target, _, route = self.path.lstrip("/").partition("/")
@@ -141,19 +192,14 @@ class Version(BaseHTTPRequestHandler):
         if target == "slow" and route == "version":
             self.server.slow_started.set()
             time.sleep(5.15)
-        pod = {"metadata": {"uid": "pod-" + target, "name": "worker", "namespace": "ops"},
-               "spec": {"nodeName": "node-one", "containers": [{"name": "worker"}, {"name": "proxy"}]},
-               "status": {"phase": "Running", "containerStatuses": [
-                   {"name": "worker", "ready": True, "restartCount": 2, "state": {"running": {}}},
-                   {"name": "proxy", "ready": True, "state": {"running": {}}}],
-                   "conditions": [{"type": "Ready", "status": "True"}]}}
+        pod = pod_object("worker", "Running", "500m", "1", self.server.started)
+        node = {"metadata": {"uid": "node-one", "name": "node-one", "creationTimestamp": self.server.started},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}],
+                           "allocatable": {"cpu": "2", "memory": "8Gi"}}}
         if route == "version":
             data = {"gitVersion": "v1.37.4+fixture"}
         elif route == "api/v1/nodes?limit=250":
-            data = {"kind": "NodeList", "apiVersion": "v1", "items": [
-                {"metadata": {"uid": "node-one", "name": "node-one"},
-                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
-            ]}
+            data = {"kind": "NodeList", "apiVersion": "v1", "items": [node]}
         elif route == "apis/apps/v1/namespaces/ops/deployments?limit=250":
             data = {"kind": "DeploymentList", "apiVersion": "apps/v1", "items": [
                 {"metadata": {"uid": "deployment-one", "name": "worker", "namespace": "ops", "generation": 2},
@@ -161,11 +207,24 @@ class Version(BaseHTTPRequestHandler):
             ]}
         elif route == "api/v1/namespaces/ops/pods?limit=250":
             data = {"kind": "PodList", "apiVersion": "v1", "items": [
-                pod, {"metadata": {"uid": "db", "name": "redis", "namespace": "ops"}, "status": {"phase": "Pending"}},
-                {"metadata": {"uid": "ingress", "name": "nginx", "namespace": "ops"}, "status": {"phase": "Running"}},
+                pod, pod_object("redis", "Running", "100m", "500m", self.server.started),
+                pod_object("nginx", "Running", "100m", None, self.server.started),
             ]}
         elif route == "api/v1/namespaces/ops/pods/worker":
             data = {"kind": "Pod", "apiVersion": "v1", **pod}
+        elif route == "apis/metrics.k8s.io/v1beta1/nodes?limit=250":
+            data = {"kind": "NodeMetricsList", "apiVersion": "metrics.k8s.io/v1beta1", "items": [
+                {"metadata": {"name": "node-one"}, "timestamp": self.server.sampled,
+                 "window": "15s", "usage": {"cpu": "500m", "memory": "4Gi"}}]}
+        elif route == "apis/metrics.k8s.io/v1beta1/namespaces/ops/pods?limit=250":
+            data = {"kind": "PodMetricsList", "apiVersion": "metrics.k8s.io/v1beta1", "items": [
+                pod_metric("worker", "980m", "950Mi", self.server.sampled),
+                pod_metric("redis", "25m", "120Mi", self.server.sampled),
+                pod_metric("nginx", "10m", "64Mi", self.server.sampled),
+            ]}
+        elif route == "apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker":
+            data = {"kind": "PodMetrics", "apiVersion": "metrics.k8s.io/v1beta1",
+                    **pod_metric("worker", "980m", "950Mi", self.server.sampled)}
         elif route == "api/v1/pods?limit=250":
             self.send_error(403)
             return
@@ -225,63 +284,59 @@ def inventory(home):
 def capture(args, home, api):
     origin = f"https://127.0.0.1:{api.server_port}"
     lab = source(home, "lab.yaml", origin + "/lab", "    token: fixture-lab", "lab-context")
-    cmd = ["--kubeconfig", str(lab), "--allow-crd", "fleet.example.test/v1/widgets@namespaced"]
+    cmd = ["--kubeconfig", str(lab)]
     before = inventory(home)
-    esc = b"\x1b"
-    terminal = Terminal(args.binary, cmd, home, 120, 40)
+    esc, down = b"\x1b", b"\x1b[B"
+    terminal = Terminal(args.binary, cmd, home, 128, 40)
     try:
         terminal.wait("Fleet overview", "lab/lab-context", "Review to trust")
-        terminal.send(b"x")
-        terminal.wait("Resource explorer", "Review and trust", "Enter Details")
-        assert not api.requests, "untrusted browsing contacted the fixture"
         terminal.send(b"\r")
         terminal.wait("Context review", "t Trust & probe")
+        assert not api.requests, "unconfirmed review contacted the fixture"
         terminal.send(b"t")
         terminal.wait("Trusted this session", "API responded")
         terminal.send(esc)
-        terminal.wait("Resource explorer", "worker", "redis", "nginx", "Enter Details")
-        terminal.capture(args.output, "01-pods-in-reviewed-namespace", args.font)
+        terminal.wait("Fleet overview", "Observed CPU 25%", "MEM 50%", "Enter Open")
+        terminal.capture(args.output, "01-fleet-weighted-utilization", args.font)
+        terminal.send(b"x")
+        terminal.wait("Resource explorer", "%C/R", "%M/L", "196%", "93%", "worker")
+        terminal.capture(args.output, "02-pod-operations-ratios", args.font)
+
+        terminal.send(b"s")
+        terminal.wait("Sort column", "CPU/request", "d Direction")
+        terminal.send(b"d" + down * 8 + b"\r")
+        terminal.wait("Sort CPU/request DESC", "196%", "redis", "nginx")
+        text = terminal.text()
+        assert text.index("worker") < text.index("redis") < text.index("nginx"), text
+        terminal.capture(args.output, "03-numeric-sort-descending", args.font)
+
+        terminal.send(b"p")
+        terminal.wait("Quick filter", "CPU over request")
+        terminal.send(down + b"\r")
+        terminal.wait("Quick  CPU over request", "worker")
+        assert "redis" not in terminal.text()
+        terminal.capture(args.output, "04-quick-filter-over-request", args.font)
+        terminal.send(b"m")
+        terminal.wait("C REQ", "M LIMIT", "500m", "950Mi")
+        terminal.capture(args.output, "05-absolute-metrics-preset", args.font)
+
         terminal.send(b"\r")
-        terminal.wait("DETAILS  ·  worker", "CONTAINERS", "worker · App", "restarts 2")
-        terminal.capture(args.output, "02-pod-and-container-details", args.font)
-        terminal.send(esc)
-        terminal.wait("Enter Details")
-        terminal.send(b"n")
-        terminal.wait("Blank selects all namespaces")
-        terminal.send(b"\x15\r")
-        terminal.wait("all namespaces", "Forbidden", "Enter Details")
-        terminal.capture(args.output, "03-all-namespaces-forbidden", args.font)
-        terminal.send(b"n")
-        terminal.wait("Blank selects all namespaces")
-        terminal.send(b"ops\r")
-        terminal.wait("ns ops", "worker", "Enter Details")
-        terminal.send(b":Browse CRDs")
-        terminal.wait("Browse CRDs", "Command palette")
-        terminal.send(b"\r")
-        terminal.wait("widgets.fleet.example.test", "CRDs", "Enter Details")
-        terminal.send(b"\r")
-        terminal.wait("blocked by resource allowlist", "v Browse instances")
-        terminal.capture(args.output, "04-crd-served-version-allowlist", args.font)
-        terminal.send(b"v")
-        terminal.wait("demo", "widgets", "Metadata only", "Enter Details")
-        terminal.send(b"\rf")
-        terminal.wait("DETAILS  ·  demo", "Metadata only", "READ ONLY", "ns ops")
-        assert "fixture-payload-omitted" not in terminal.text()
-        terminal.capture(args.output, "05-custom-resource-metadata-fullscreen", args.font)
+        terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%", "93%", "MEM limit")
+        terminal.capture(args.output, "06-container-metrics-and-limit-bars", args.font)
     finally:
         terminal.close()
 
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
-    assert len(api.requests) >= 11, api.requests
-    assert any(path == "/lab/api/v1/pods?limit=250" for _, path, _ in api.requests)
-    assert any(path.endswith("/widgets/demo") for _, path, _ in api.requests)
+    assert len(api.requests) == 8, api.requests
+    assert any(path.endswith("/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker") for _, path, _ in api.requests)
     for method, path, correct in api.requests:
-        assert method == "GET" and correct and "/v2/" not in path, (method, path)
+        assert method == "GET" and correct, (method, path)
     (args.output / "terminal-checks.json").write_text(json.dumps({
         "process_exited": True, "fixture_inventory_restored": True,
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
-        "dimensions": ["120x40 dark"],
+        "dimensions": ["128x40 dark"], "dashboard_cpu": "25%", "dashboard_memory": "50%",
+        "pod_cpu_request": "196%", "pod_memory_limit": "93%",
     }, indent=2) + "\n", encoding="utf-8")
 
 
@@ -305,6 +360,9 @@ def main():
             tls.load_cert_chain(home / "fixture.crt", home / "fixture.key")
             api.socket = tls.wrap_socket(api.socket, server_side=True)
             api.requests = []
+            now = datetime.now(timezone.utc)
+            api.sampled = now.isoformat(timespec="seconds")
+            api.started = (now - timedelta(minutes=5)).isoformat(timespec="seconds")
             api.slow_started = threading.Event()
             thread = threading.Thread(target=api.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()

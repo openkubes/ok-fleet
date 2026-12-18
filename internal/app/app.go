@@ -144,3 +144,21 @@ func (s *Session) Object(ctx context.Context, collection resource.Collection, ke
 	err := s.read(ctx, func(ctx context.Context) { result = s.client.Object(ctx, collection, key) })
 	return result, err
 }
+
+func (s *Session) FleetSummary(ctx context.Context) (kube.Summary, error) {
+	var result kube.Summary
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.FleetSummary(ctx) })
+	return result, err
+}
+
+func (s *Session) InventoryWithMetrics(ctx context.Context, collection resource.Collection, scope resource.Scope) (kube.Inventory, error) {
+	var result kube.Inventory
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.InventoryWithMetrics(ctx, collection, scope) })
+	return result, err
+}
+
+func (s *Session) ObjectWithMetrics(ctx context.Context, collection resource.Collection, key resource.Key) (kube.Details, error) {
+	var result kube.Details
+	err := s.read(ctx, func(ctx context.Context) { result = s.client.ObjectWithMetrics(ctx, collection, key) })
+	return result, err
+}

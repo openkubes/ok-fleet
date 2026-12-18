@@ -116,19 +116,32 @@ type Key struct {
 
 type Field struct{ Label, Value string }
 
+type Amounts struct {
+	CPU, Memory string
+}
+
+type Budget struct {
+	Request, Limit Amounts
+}
+
 type Container struct {
 	Name, Role, State string
 	Ready             bool
 	Restarts          int32
 	Started           time.Time
+	Budget            Budget
 }
 
 // Object deliberately exposes only structured display fields.
 type Object struct {
 	Key
-	Created    time.Time
-	Status     string
-	Fields     []Field
-	Containers []Container
-	Customs    []CustomType
+	Created               time.Time
+	Status                string
+	Fields                []Field
+	Containers            []Container
+	Customs               []CustomType
+	Budget                Budget
+	Overhead, Allocatable Amounts
+	Ready, Unhealthy      bool
+	Restarts              int64
 }

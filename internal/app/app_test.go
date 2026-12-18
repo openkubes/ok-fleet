@@ -27,6 +27,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/metrics"
 	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
@@ -692,5 +693,107 @@ func TestConfiguredCustomDiscoveryWhenDefinitionsAreForbidden(t *testing.T) {
 	}
 	if spec := out.Objects[0].Customs[0]; spec.Key != key || !spec.Allowed {
 		t.Fatalf("unexpected projected discovery type %+v", spec)
+	}
+}
+
+func TestMetricsReadsUseReviewedScopeAndPreserveBaselineTrust(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	birth := now.Add(-time.Minute).Format(time.RFC3339)
+	stamp := now.Format(time.RFC3339)
+	var lock sync.Mutex
+	var requests []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		lock.Unlock()
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.RequestURI() {
+		case "/api/v1/namespaces/ops/pods?limit=250", "/api/v1/namespaces/ops/pods/worker":
+			pod := fmt.Sprintf(`{"metadata":{"name":"worker","uid":"p1","namespace":"ops","creationTimestamp":%q},"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"500m","memory":"512Mi"},"limits":{"cpu":"1","memory":"1Gi"}}}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true,"state":{"running":{"startedAt":%q}}}]}}`, birth, birth)
+			if r.URL.RawQuery != "" {
+				fmt.Fprintf(w, `{"kind":"PodList","apiVersion":"v1","items":[%s]}`, pod)
+			} else {
+				fmt.Fprint(w, strings.Replace(pod, "{", `{"kind":"Pod","apiVersion":"v1",`, 1))
+			}
+		case "/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods?limit=250":
+			fmt.Fprintf(w, `{"kind":"PodMetricsList","apiVersion":"metrics.k8s.io/v1beta1","items":[{"metadata":{"name":"worker","namespace":"ops"},"timestamp":%q,"window":"15s","containers":[{"name":"app","usage":{"cpu":"980m","memory":"950Mi"}}]}]}`, stamp)
+		case "/apis/metrics.k8s.io/v1beta1/namespaces/ops/pods/worker":
+			fmt.Fprintf(w, `{"kind":"PodMetrics","apiVersion":"metrics.k8s.io/v1beta1","metadata":{"name":"worker","namespace":"ops"},"timestamp":%q,"window":"15s","containers":[{"name":"app","usage":{"cpu":"980m","memory":"950Mi"}}]}`, stamp)
+		case "/api/v1/pods?limit=250":
+			w.WriteHeader(403)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(server.Close)
+	path := withSource(t, t.TempDir(), "target.yaml", server.URL, serverCA(server), "    token: fixture")
+	c := discover(t, path)
+	if len(requests) != 0 {
+		t.Fatal("discovery sent an API request")
+	}
+	session := approve(t, c, c.Search("")[0])
+	ns := resource.Scope{Namespace: "ops"}
+	pods := resource.Collection{Kind: resource.Pods}
+	list, err := session.InventoryWithMetrics(t.Context(), pods, ns)
+	if err != nil || list.State != kube.Responded || len(list.Objects) != 1 || len(list.PodMetrics.Pods) != 1 {
+		t.Fatalf("pod inventory/matched metrics %+v %v", list, err)
+	}
+	r := metrics.Pod(list.Objects[0], list.PodMetrics, now)
+	if r.CPU.ByRequest.Percent() != "196%" {
+		t.Fatalf("pod ratio %+v", r.CPU)
+	}
+	details, err := session.ObjectWithMetrics(t.Context(), pods, list.Objects[0].Key)
+	if err != nil || details.State != kube.Responded || len(details.PodMetrics.Pods) != 1 ||
+		metrics.Pod(details.Object, details.PodMetrics, now).Memory.ByLimit.Percent() != "93%" {
+		t.Fatalf("pod detail did not decode its matched sample: %+v %v", details, err)
+	}
+	denied, err := session.InventoryWithMetrics(t.Context(), pods, resource.Scope{})
+	if err != nil || denied.State != kube.Forbidden || denied.PodMetrics.State != "" {
+		t.Fatalf("denied inventory also tried metrics: %+v %v", denied, err)
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	if len(requests) != 5 {
+		t.Fatalf("unexpected request envelope %v", requests)
+	}
+}
+
+func TestMetricsAccessStatesAreIndependentOfInventory(t *testing.T) {
+	stamp := time.Now().UTC().Format(time.RFC3339)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !strings.Contains(r.URL.Path, "metrics.k8s.io"):
+			fmt.Fprint(w, `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":{"name":"worker","uid":"p1","namespace":"ops"}}]}`)
+		case strings.HasPrefix(r.URL.Path, "/missing/"):
+			w.WriteHeader(404)
+		case strings.HasPrefix(r.URL.Path, "/forbidden/"):
+			w.WriteHeader(403)
+		case strings.HasPrefix(r.URL.Path, "/unavailable/"):
+			w.WriteHeader(503)
+		case r.URL.Query().Get("continue") != "":
+			w.WriteHeader(429)
+		default:
+			fmt.Fprintf(w, `{"kind":"PodMetricsList","apiVersion":"metrics.k8s.io/v1beta1","metadata":{"continue":"next"},"items":[{"metadata":{"name":"worker","namespace":"ops"},"timestamp":%q,"window":"15s","containers":[]}]}`, stamp)
+		}
+	}))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	for _, name := range []string{"missing", "forbidden", "unavailable", "partial"} {
+		t.Run(name, func(t *testing.T) {
+			p := withSource(t, dir, name+".yaml", server.URL+"/"+name, serverCA(server), "    token: fixture")
+			c := discover(t, p)
+			out, err := approve(t, c, c.Search("")[0]).InventoryWithMetrics(t.Context(),
+				resource.Collection{Kind: resource.Pods}, resource.Scope{Namespace: "ops"})
+			if err != nil || len(out.Objects) != 1 || out.State != kube.Responded {
+				t.Fatalf("metrics error hid inventory: %+v %v", out, err)
+			}
+			want := map[string]kube.State{"missing": kube.Missing, "forbidden": kube.Forbidden, "unavailable": kube.Unavailable, "partial": kube.Throttled}[name]
+			if out.PodMetrics.State != string(want) || out.PodMetrics.Partial != (name == "partial") {
+				t.Fatalf("wrong metrics state: %+v", out.PodMetrics)
+			}
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
+	"github.com/openkubes/ok-fleet/internal/metrics"
 )
 
 func targetName(e fleet.Entry) string {
@@ -150,12 +151,27 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 	if m.sidebar && !m.full {
 		head = m.muted("FLEET HEALTH")
 	}
-	out := []string{head, m.muted(fmt.Sprintf("%d monitored  ·  %d discovered", m.monitor.Count(), len(m.fleetRows))), ""}
+	out := []string{head, m.muted(fmt.Sprintf("%d monitored  ·  %d discovered", m.monitor.Count(), len(m.fleetRows)))}
+	var fleetMetrics metrics.NodeReport
+	fleetMetrics.Complete = true
+	var contributing int
+	for _, e := range m.fleetRows {
+		if status, ok := m.monitor.Status(e.ID); ok {
+			report := status.Latest.Summary.Utilization.Current(now)
+			if report.CPU.Observed > 0 || report.Memory.Observed > 0 {
+				contributing++
+			}
+			fleetMetrics.Combine(report, now)
+		}
+	}
+	out = append(out, m.muted(fmt.Sprintf("Observed CPU %s · MEM %s · %d/%d targets%s",
+		fleetMetrics.CPU.Percent().Percent(), fleetMetrics.Memory.Percent().Percent(), contributing, m.monitor.Count(),
+		coverageMark(fleetMetrics))), "")
 	wide := width >= 77
 	count := max(1, height-len(out)-1)
 	if wide {
-		out = append(out, m.muted(cell("TARGET", width-54)+cell("CONNECTION", 19)+cell("HEALTH", 12)+
-			cell("NODES", 8)+cell("DEPLOYS", 9)+"AGE"))
+		out = append(out, m.muted(cell("TARGET", width-68)+cell("CONNECTION", 19)+cell("HEALTH", 11)+
+			cell("NODES", 8)+cell("DEPLOYS", 8)+cell("CPU/A", 8)+cell("MEM/A", 8)+"AGE"))
 	} else {
 		count = max(1, (height-len(out))/2)
 	}
@@ -165,7 +181,7 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 		s, monitored := m.monitor.Status(e.ID)
 		name := safe(targetName(e))
 		conn, health, stamp := "Review to trust", "—", "—"
-		n, d := "—", "—"
+		n, d, cpu, memory := "—", "—", "—", "—"
 		switch {
 		case e.Blocked != "":
 			conn = "Blocked"
@@ -177,6 +193,8 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 				health, stamp = string(s.Latest.Health(now)), age(now, s.Latest.Observed)
 				if s.Latest.Health(now) != app.Stale {
 					n, d = countEvidence(s.Latest.Summary.Nodes), countEvidence(s.Latest.Summary.Deployments)
+					u := s.Latest.Summary.Utilization.Current(now)
+					cpu, memory = u.CPU.Percent().Percent()+coverageMark(u), u.Memory.Percent().Percent()+coverageMark(u)
 				}
 			}
 		}
@@ -185,10 +203,10 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 			marker = "› "
 		}
 		if wide {
-			out = append(out, marker+cell(name, width-56)+cell(conn, 19)+cell(health, 12)+cell(n, 8)+cell(d, 9)+stamp)
+			out = append(out, marker+cell(name, width-70)+cell(conn, 19)+cell(health, 11)+cell(n, 8)+cell(d, 8)+cell(cpu, 8)+cell(memory, 8)+stamp)
 		} else {
 			out = append(out, marker+fit(name, max(1, width-14))+"  "+health,
-				m.muted("  "+conn+"  ·  "+stamp+"  ·  N "+n+"  D "+d))
+				m.muted("  "+conn+"  ·  "+stamp+"  ·  N "+n+"  D "+d+"  CPU "+cpu+"  MEM "+memory))
 		}
 	}
 	return out
@@ -247,6 +265,13 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 		} else {
 			out = append(out, evidenceLine("Nodes", last.Summary.Nodes, "ready", "not ready"),
 				evidenceLine("Deployments", last.Summary.Deployments, "available", "below desired"))
+			u := last.Summary.Utilization.Current(now)
+			out = append(out, "",
+				fmt.Sprintf("CPU / allocatable  %s  ·  %d/%d observed", u.CPU.Percent().Percent(), u.CPU.Observed, u.Expected),
+				fmt.Sprintf("MEM / allocatable  %s  ·  %d/%d observed", u.Memory.Percent().Percent(), u.Memory.Observed, u.Expected))
+			if line := metricState(u.FeedState, !u.Complete && (u.CPU.Observed > 0 || u.Memory.Observed > 0)); line != "" {
+				out = append(out, line)
+			}
 		}
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(out, "\n"), max(1, width), true), "\n")
@@ -278,4 +303,11 @@ func evidenceLine(label string, e kube.Evidence, good, bad string) string {
 		line += "  ·  " + string(e.Read)
 	}
 	return line
+}
+
+func coverageMark(r metrics.NodeReport) string {
+	if !r.Complete && (r.CPU.Observed > 0 || r.Memory.Observed > 0) {
+		return "*"
+	}
+	return ""
 }
