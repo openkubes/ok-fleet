@@ -690,7 +690,7 @@ def capture(args, home, api):
         terminal.send(b"\r")
         terminal.wait("DETAILS  ·  cert-manager", "x Pods in namespace")
         terminal.send(b"x")
-        terminal.wait("ns cert-manager · Pods", "cert-manager-controller")
+        terminal.wait("ns cert-manager · Pods", "1/1  ·  Sort Name", "Running")
         terminal.capture(args.output, "46-pods-from-namespace-details", args.font)
         highlight_namespace(terminal, "empty-home")
         terminal.send(b"x")
