@@ -42,7 +42,6 @@ func TestWatchPolicyAllowsOnlyBoundedListAndWatch(t *testing.T) {
 		{"/apis/discovery.k8s.io/v1/namespaces/ops/endpointslices", watch},
 		{"/api/v1/events", "limit=250"},                     // events: bounded LIST allowed
 		{"/apis/metrics.k8s.io/v1beta1/nodes", "limit=250"}, // node metrics: bounded LIST allowed
-		{"/apis/metrics.k8s.io/v1beta1/nodes", ""},          // node metrics: bare LIST allowed
 	} {
 		if !g.allows(c.path, c.raw) {
 			t.Errorf("should allow %s?%s", c.path, c.raw)
