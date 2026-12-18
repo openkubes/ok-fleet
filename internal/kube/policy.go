@@ -20,7 +20,7 @@ type routes struct {
 	version, nodes, deployments string
 }
 
-// readPolicy guards the configured origin and the three exact Run 2 routes.
+// readPolicy guards the configured origin and exact read routes.
 // It runs outside the credential wrappers.
 type readPolicy struct {
 	origin   url.URL
@@ -59,19 +59,32 @@ func (r routes) allows(path, raw string) bool {
 	return listQuery(raw)
 }
 
-func listQuery(raw string) bool {
-	if len(raw) > 3*maxContinuation+40 {
+func listQuery(raw string) bool { return inventoryQuery(raw, false) }
+
+func inventoryQuery(raw string, pods bool) bool {
+	if len(raw) > 3*maxContinuation+320 {
 		return false
 	}
 	q, err := url.ParseQuery(raw)
 	if err != nil || q.Encode() != raw || len(q["limit"]) != 1 || q.Get("limit") != pageLimit {
 		return false
 	}
-	if len(q) == 1 {
+	q.Del("limit")
+	if token, found := q["continue"]; found {
+		if len(token) != 1 || !validContinuation(token[0]) {
+			return false
+		}
+		q.Del("continue")
+	}
+	if len(q) == 0 {
 		return true
 	}
-	token := q["continue"]
-	return len(q) == 2 && len(token) == 1 && validContinuation(token[0])
+	sel := q["fieldSelector"]
+	if !pods || len(q) != 1 || len(sel) != 1 {
+		return false
+	}
+	name, ok := strings.CutPrefix(sel[0], "spec.nodeName=")
+	return ok && len(validation.IsDNS1123Subdomain(name)) == 0
 }
 
 func validContinuation(token string) bool {
@@ -79,6 +92,9 @@ func validContinuation(token string) bool {
 }
 
 func (g readPolicy) inventoryRoute(path, query string) bool {
+	if listQuery(query) && g.matchesCollection(endpointSlices, path, query) {
+		return true
+	}
 	for _, kind := range resource.Builtins() {
 		d, _ := kind.Definition()
 		if g.matchesCollection(d, path, query) {
@@ -99,9 +115,10 @@ func (g readPolicy) matchesCollection(d resource.Definition, path, query string)
 	if !found {
 		return false
 	}
+	pods := d.GroupVersion == "v1" && d.Plural == "pods"
 	if d.Namespaced {
 		if rest == d.Plural {
-			return listQuery(query)
+			return inventoryQuery(query, pods)
 		}
 		ns, remaining, scoped := strings.Cut(strings.TrimPrefix(rest, "namespaces/"), "/")
 		if !strings.HasPrefix(rest, "namespaces/") || !scoped || len(validation.IsDNS1123Label(ns)) != 0 {
@@ -110,7 +127,7 @@ func (g readPolicy) matchesCollection(d resource.Definition, path, query string)
 		rest = remaining
 	}
 	if rest == d.Plural {
-		return listQuery(query)
+		return inventoryQuery(query, pods)
 	}
 	name, get := strings.CutPrefix(rest, d.Plural+"/")
 	return get && len(validation.IsDNS1123Subdomain(name)) == 0 && query == ""

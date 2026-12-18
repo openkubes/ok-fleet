@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -141,7 +142,7 @@ func TestCurrentContextConnectsAndEnterSwitchesDuplicates(t *testing.T) {
 		t.Fatal("switching contacted an unrelated source or used the wrong context")
 	}
 	result := ansi.Strip(m.View().Content)
-	if !strings.Contains(result, "API responded") || !strings.Contains(result, "Target  a-other · c/edge") {
+	if !strings.Contains(result, "API responded") || !strings.Contains(result, "Target  c · edge@a-other.yaml") {
 		t.Fatalf("unexpected selected target health: %s", result)
 	}
 	m.Update(key('c'))
@@ -323,7 +324,7 @@ func TestAdaptiveColumnsAndUnroundedUtilization(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
 		want resource.Condition
-	}{{"89.99", resource.Neutral}, {"90", resource.Degraded}, {"100", resource.Failed}} {
+	}{{"89.99", resource.Healthy}, {"90", resource.Degraded}, {"100", resource.Failed}} {
 		_, got := m.utilization(metrics.Quantity(tc.raw, metrics.Missing))
 		if got != tc.want {
 			t.Fatalf("threshold for %s = %v, want %v", tc.raw, got, tc.want)
@@ -333,5 +334,49 @@ func TestAdaptiveColumnsAndUnroundedUtilization(t *testing.T) {
 	stale.State = metrics.Stale
 	if text, condition := m.utilization(stale); text != "~110%" || condition != resource.Neutral {
 		t.Fatalf("stale ratio used the current threshold: %q, %v", text, condition)
+	}
+}
+
+func TestSharedAgeAndUtilizationBar(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		age   time.Duration
+		label string
+	}{
+		{42 * time.Second, "42s"},
+		{15*time.Minute + 22*time.Second, "15m 22s"},
+		{8*time.Hour + 15*time.Minute, "8h 15m"},
+		{180*24*time.Hour + 4*time.Hour, "180d 4h"},
+	} {
+		if got := age(now, now.Add(-tc.age)); got != tc.label {
+			t.Fatalf("age %v rendered as %q", tc.age, got)
+		}
+	}
+	m := New(t.Context(), nil, "Fixture fleet")
+	bar := utilizationBar{"CPU", "cores allocatable", metrics.Quantity("3.74", metrics.Missing),
+		metrics.Quantity("2", metrics.Unset), metrics.Value.Cores, false}
+	for _, width := range []int{20, 42, 100} {
+		lines := m.bar(bar, width)
+		if !strings.Contains(ansi.Strip(lines[0]), "187%!!") || !strings.Contains(ansi.Strip(lines[1]), "3.74 / 2 cores") {
+			t.Fatalf("utilization or units disappeared at width %d: %v", width, lines)
+		}
+	}
+	m.SetASCII(true)
+	if line := ansi.Strip(m.bar(bar, 60)[0]); !strings.Contains(line, "[#####") || strings.ContainsAny(line, "█░") {
+		t.Fatalf("ASCII mode got %q", line)
+	}
+	for _, tc := range []struct {
+		used, total metrics.Value
+		want        string
+	}{
+		{metrics.Value{State: metrics.Partial}, bar.Total, "partial"},
+		{metrics.Value{State: metrics.Stale}, bar.Total, "stale"},
+		{metrics.Value{State: metrics.Missing}, bar.Total, "N/A"},
+		{bar.Used, metrics.Value{State: metrics.Unset}, "unset"},
+	} {
+		bar.Used, bar.Total = tc.used, tc.total
+		if line := ansi.Strip(m.bar(bar, 60)[0]); !strings.Contains(line, tc.want) || strings.Contains(line, "[") {
+			t.Fatalf("bar misrepresented %q: %q", tc.want, line)
+		}
 	}
 }

@@ -12,6 +12,7 @@ from pathlib import Path
 import pty
 import select
 import signal
+import socket
 import ssl
 import struct
 import subprocess
@@ -199,6 +200,10 @@ class Version(BaseHTTPRequestHandler):
         if not account:
             self.send_error(401)
             return
+        if target == "offline" and route == "version":
+            self.close_connection = True
+            self.connection.shutdown(socket.SHUT_RDWR)
+            return
         if target == "slow" and route == "version":
             self.server.slow_started.set()
             time.sleep(5.15)
@@ -216,13 +221,24 @@ class Version(BaseHTTPRequestHandler):
         partial["spec"]["containers"].extend(sidecar["spec"]["containers"])
         partial["status"]["containerStatuses"].extend(sidecar["status"]["containerStatuses"])
         ops_pods.append(partial)
-        node = {"metadata": {"uid": "node-one", "name": "node-one", "creationTimestamp": self.server.started},
-                "status": {"conditions": [{"type": "Ready", "status": "False" if target == "degraded" else "True"}],
-                           "allocatable": {"cpu": "2", "memory": "8Gi"}}}
+        node = {"metadata": {"uid": "node-one", "name": "node-one", "creationTimestamp": self.server.older,
+                             "labels": {"node-role.kubernetes.io/compute": ""}},
+                "status": {"conditions": [
+                    {"type": "Ready", "status": "False" if target == "degraded" else "True", "reason": "KubeletReady"},
+                    {"type": "MemoryPressure", "status": "False", "reason": "KubeletHasSufficientMemory"}],
+                    "allocatable": {"cpu": "2", "memory": "8Gi", "pods": "110", "nvidia.com/gpu": "2"},
+                    "capacity": {"cpu": "3", "memory": "10Gi", "pods": "120", "nvidia.com/gpu": "4"},
+                    "nodeInfo": {"kubeletVersion": "v1.37.4+fixture"}}}
+        service = {"metadata": {"uid": "dns-service", "name": "kube-dns", "namespace": "kube-system",
+                                "creationTimestamp": self.server.older},
+                   "spec": {"type": "ClusterIP", "clusterIP": "10.96.0.10", "externalIPs": ["198.51.100.10"],
+                            "ports": [{"port": 53, "protocol": "UDP"}]}}
         if route == "version":
             data = {"gitVersion": "v1.37.4+fixture"}
         elif route == "api/v1/nodes?limit=250":
-            data = {"kind": "NodeList", "apiVersion": "v1", "items": [node]}
+            data = listing("Node", [node])
+        elif route == "api/v1/nodes/node-one":
+            data = {"kind": "Node", "apiVersion": "v1", **node}
         elif route == "api/v1/namespaces?limit=250":
             if target == "restricted":
                 self.send_error(403)
@@ -232,6 +248,9 @@ class Version(BaseHTTPRequestHandler):
                                          for name in ("ops", "kube-system", "analytics")])
         elif route in ("apis/apps/v1/namespaces/ops/deployments?limit=250",
                        "apis/apps/v1/namespaces/kube-system/deployments?limit=250"):
+            if target == "partial":
+                self.send_error(403)
+                return
             ns = route.split("/")[4]
             data = listing("Deployment", [
                 {"metadata": {"uid": "deployment-" + ns, "name": "worker" if ns == "ops" else "coredns",
@@ -243,10 +262,26 @@ class Version(BaseHTTPRequestHandler):
         elif route == "api/v1/namespaces/kube-system/pods?limit=250":
             data = listing("Pod", system_pods)
         elif route == "api/v1/namespaces/kube-system/services?limit=250":
-            data = listing("Service", [
-                {"metadata": {"uid": "dns-service", "name": "kube-dns", "namespace": "kube-system"},
-                 "spec": {"type": "ClusterIP", "clusterIP": "10.96.0.10", "ports": [{"port": 53, "protocol": "UDP"}]}}
-            ])
+            data = listing("Service", [service])
+        elif route == "api/v1/namespaces/kube-system/services/kube-dns":
+            data = {"kind": "Service", "apiVersion": "v1", **service}
+        elif route == "apis/discovery.k8s.io/v1/namespaces/kube-system/endpointslices?limit=250":
+            def endpoint_slice(name, endpoints):
+                return {"metadata": {"uid": "slice-" + name, "name": name, "namespace": "kube-system",
+                                     "labels": {"kubernetes.io/service-name": "kube-dns"},
+                                     "ownerReferences": [{"kind": "Service", "uid": "dns-service"}]},
+                        "addressType": "IPv4", "endpoints": endpoints}
+
+            backend = {"targetRef": {"uid": "dns-1"}, "addresses": ["192.0.2.1"]}
+            data = listing("EndpointSlice", [
+                endpoint_slice("dns-v4", [backend, {"targetRef": {"uid": "dns-2"}, "addresses": ["192.0.2.2"],
+                                                    "conditions": {"ready": False}}]),
+                endpoint_slice("dns-dupe", [backend]),
+            ], "discovery.k8s.io/v1")
+        elif route == "api/v1/pods?fieldSelector=spec.nodeName%3Dnode-one&limit=250":
+            data = listing("Pod", ops_pods + system_pods)
+        elif route == "api/v1/namespaces/kube-system/pods?fieldSelector=spec.nodeName%3Dnode-one&limit=250":
+            data = listing("Pod", system_pods)
         elif route.startswith("apis/networking.k8s.io/v1/namespaces/kube-system/ingresses"):
             ingress = {"metadata": {"uid": "ingress-one", "name": "internal-console", "namespace": "kube-system"},
                        "spec": {"ingressClassName": "internal", "rules": [{"host": "console.fixture.invalid"}]}}
@@ -342,13 +377,15 @@ def inventory(home):
 
 def capture(args, home, api):
     origin = f"https://127.0.0.1:{api.server_port}"
-    lab = source(home, "lab.yaml", origin + "/lab", "    token: fixture-lab", "lab-context")
-    degraded = source(home, "degraded.yaml", origin + "/degraded", "    token: fixture-degraded", "lab-context")
+    lab = source(home, "ok-infra.yaml", origin + "/lab", "    token: fixture-lab", "default", cluster="default")
+    degraded = source(home, "degraded.yaml", origin + "/degraded", "    token: fixture-degraded", "default")
     default_dir = home / ".kube"
     default_dir.mkdir()
     (default_dir / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
     source(default_dir, "config", origin + "/lab", "    token: fixture-lab", "lab-context", cluster="default-lab")
     restricted = source(home, "restricted.yaml", origin + "/restricted", "    token: fixture-restricted", "restricted-context")
+    partial = source(home, "partial.yaml", origin + "/partial", "    token: fixture-partial", "partial-context")
+    offline = source(home, "offline.yaml", origin + "/offline", "    token: fixture-offline", "offline-context")
     before = inventory(home)
     esc, down, up = b"\x1b", b"\x1b[B", b"\x1b[A"
     terminal = Terminal(args.binary, [], home, 152, 40, kubeconfigs=(lab, degraded))
@@ -357,12 +394,12 @@ def capture(args, home, api):
         t.send(b":" + alias.encode() + b"\r")
 
     try:
-        terminal.wait("Resource explorer", "lab/lab-context", "ns ops", "%C/R", "%C/L", "%M/R", "%M/L",
-                      "196%!!", "93%!", "Pending", "Failed", "~75%", "N/A", "partial-api")
+        terminal.wait("Resource explorer", "Target  ok-infra", "ns ops", "%C/R", "%C/L", "%M/R", "%M/L",
+                      "196%!!", "93%!!", "Pending", "Failed", "~75%", "N/A", "partial-api")
         terminal.capture(args.output, "01-active-context-pods", args.font)
         assert all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
         terminal.send(b"o")
-        terminal.wait("Fleet overview", "Observed CPU 25%", "MEM 50%", "Not connected")
+        terminal.wait("Fleet overview", "0.5 / 2 cores allocatable", "4.0 GiB / 8.0 GiB allocatable", "Not connected")
         terminal.capture(args.output, "02-fleet-overview", args.font)
 
         go(terminal, "po")
@@ -383,7 +420,7 @@ def capture(args, home, api):
         terminal.send(b"m")
         terminal.wait("C REQ", "M LIMIT", "500m", "950Mi")
         terminal.send(b"\r")
-        terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%!!", "93%!", "MEM limit")
+        terminal.wait("DETAILS  ·  worker", "CONTAINER  ·  worker", "196%!!", "93%!!", "MEM limit")
         terminal.capture(args.output, "05-container-utilization", args.font)
         terminal.send(esc)
         terminal.wait("PODS", "Sort CPU/request DESC")
@@ -403,11 +440,26 @@ def capture(args, home, api):
         terminal.wait("coredns-689b67fb74-2xsm7", "API route unavailable")
 
         go(terminal, "svc")
-        terminal.wait("Services", "ns kube-system", "kube-dns")
+        terminal.wait("Services", "ns kube-system", "kube-dns", "TYPE", "READY EP", "1/2", "180d")
+        terminal.capture(args.output, "15-services-readiness", args.font)
+        terminal.send(b"\r")
+        terminal.wait("DETAILS  ·  kube-dns", "Ready endpoints  1/2", "Cluster IP", "198.51.100.10")
+        terminal.capture(args.output, "16-service-details", args.font)
         go(terminal, "deploy")
         terminal.wait("Deployments", "ns kube-system", "coredns")
         go(terminal, "no")
-        terminal.wait("Nodes", "cluster-wide", "node-one")
+        terminal.wait("Nodes", "cluster-wide", "node-one", "compute", "8/110", "0.5/2")
+        terminal.capture(args.output, "17-nodes-table", args.font)
+        terminal.send(b"m")
+        terminal.wait("Workload budgets", "1.3", "4.5", "nvidia.com/gpu 2/4")
+        terminal.capture(args.output, "18-node-workload-preset", args.font)
+        terminal.send(b"\r")
+        terminal.wait("NODE UTILIZATION", "0.5 / 2 cores allocatable", "1.3 cores", "KubeletHasSufficientMemory",
+                      "nvidia.com/gpu  2 allocatable", "p Pods on node")
+        terminal.capture(args.output, "19-node-details", args.font)
+        terminal.send(b"p")
+        terminal.wait("Scheduled on  node-one", "ns kube-system", "coredns-689b67fb74-2xsm7")
+        terminal.capture(args.output, "20-pods-on-node", args.font)
         go(terminal, "ing")
         terminal.wait("Ingresses", "ns kube-system", "internal-console")
         terminal.send(b"\r")
@@ -432,7 +484,7 @@ def capture(args, home, api):
         assert all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
         switch_at = len(api.requests)
         terminal.send(up + b"\r")
-        terminal.wait("Target health", "degraded/lab-context", "API responded", "Nodes  ·  0/1 ready", "Degraded")
+        terminal.wait("Target health", "Target  degraded", "API responded", "Nodes  ·  0/1 ready", "Degraded")
         terminal.capture(args.output, "10-degraded-target", args.font)
     finally:
         terminal.close()
@@ -443,6 +495,9 @@ def capture(args, home, api):
         "/lab/api/v1/namespaces?limit=250",
         "/lab/api/v1/pods?limit=250",
         "/lab/api/v1/namespaces/kube-system/services?limit=250",
+        "/lab/apis/discovery.k8s.io/v1/namespaces/kube-system/endpointslices?limit=250",
+        "/lab/api/v1/pods?fieldSelector=spec.nodeName%3Dnode-one&limit=250",
+        "/lab/api/v1/namespaces/kube-system/pods?fieldSelector=spec.nodeName%3Dnode-one&limit=250",
         "/lab/apis/apps/v1/namespaces/kube-system/deployments?limit=250",
         "/lab/apis/networking.k8s.io/v1/namespaces/kube-system/ingresses/internal-console",
         "/lab/apis/apiextensions.k8s.io/v1/customresourcedefinitions?limit=250",
@@ -451,8 +506,8 @@ def capture(args, home, api):
     assert all(path in {req[1] for req in switch_requests} for path in required_requests), switch_requests
 
     cases = (
-        ("default-home", [], (), ("default-lab/lab-context", "196%!!"), 6),
-        ("flag-overrides-environment", ["--kubeconfig", str(lab)], (degraded,), ("lab/lab-context", "196%!!"), 6),
+        ("default-home", [], (), ("Target  default-lab", "196%!!"), 6),
+        ("flag-overrides-environment", ["--kubeconfig", str(lab)], (degraded,), ("Target  ok-infra", "196%!!"), 6),
         ("directory-only", ["--directory", str(default_dir)], (degraded,), ("No current context declared", "Not connected"), 0),
     )
     source_checks = {}
@@ -463,7 +518,7 @@ def capture(args, home, api):
             terminal.wait(*expected)
             if count:
                 terminal.send(b"o")
-                terminal.wait("Fleet overview", "Observed CPU 25%")
+                terminal.wait("Fleet overview", "0.5 / 2 cores allocatable")
         finally:
             terminal.close()
         assert len(api.requests) == count and all(path.startswith("/lab/") for _, path, _ in api.requests), api.requests
@@ -504,6 +559,29 @@ def capture(args, home, api):
         terminal.close()
     source_checks["sidebar-and-fullscreen"] = list(api.requests)
 
+    for target, path, reason in [
+        ("partial", partial, "Deployments Forbidden"),
+        ("offline", offline, "HTTPS endpoint could not be reached"),
+    ]:
+        api.requests.clear()
+        terminal = Terminal(args.binary, ["--ascii", "--kubeconfig", str(path)], home, 94, 29, monochrome=True)
+        try:
+            terminal.wait("Resource explorer", "%C/R", "196%!!")
+            terminal.send(b"o")
+            terminal.wait("Fleet overview", "1 monitored")
+            terminal.send(b"\r")
+            terminal.wait("Target health", reason)
+            assert all(p.startswith("/"+target+"/") for _, p, _ in api.requests), api.requests
+            terminal.capture(args.output, f"{21 if target == 'partial' else 22}-{target}-reason", args.font)
+            if target == "partial":
+                terminal.send(b"o")
+                terminal.wait("Fleet overview", "CPU  [#", "0.5 / 2 cores allocatable")
+                assert "█" not in terminal.text()
+                terminal.capture(args.output, "23-ascii-fleet-bars", args.font)
+        finally:
+            terminal.close()
+        source_checks[target] = list(api.requests)
+
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
     api.requests[:] = switch_requests+[request for requests in source_checks.values() for request in requests]
     for method, path, correct in api.requests:
@@ -512,11 +590,11 @@ def capture(args, home, api):
         "process_exited": True, "fixture_inventory_restored": True,
         "requests": [{"method": method, "path": path, "expected_account": ok}
                      for method, path, ok in api.requests],
-        "fixture_origin": origin, "startup_context_source": "lab.yaml",
+        "fixture_origin": origin, "startup_context_source": "ok-infra.yaml",
         "first_switch_request_index": switch_at, "source_check_request_counts": {
             name: len(requests) for name, requests in source_checks.items()
         },
-        "dimensions": ["152x40 dark", "128x40 dark", "80x24 light", "60x22 monochrome"],
+        "dimensions": ["152x40 dark", "128x40 dark", "80x24 light", "60x22 monochrome", "94x29 ASCII"],
         "dashboard_cpu": "25%", "dashboard_memory": "50%",
         "pod_cpu_request": "196%", "pod_memory_limit": "93%",
     }, indent=2) + "\n", encoding="utf-8")
@@ -546,6 +624,7 @@ def main():
             api.sampled = now.isoformat(timespec="seconds")
             api.started = (now - timedelta(minutes=5)).isoformat(timespec="seconds")
             api.stale = (now - timedelta(seconds=75)).isoformat(timespec="seconds")
+            api.older = (now - timedelta(days=180, hours=4)).isoformat(timespec="seconds")
             api.slow_started = threading.Event()
             thread = threading.Thread(target=api.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()

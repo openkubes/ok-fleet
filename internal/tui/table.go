@@ -105,6 +105,9 @@ func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			}
 		}
 	case "p":
+		if len(m.quickChoices()) == 0 {
+			return nil, false
+		}
 		b.menu, b.menuIndex = quickMenu, 0
 		for i, quick := range m.quickChoices() {
 			if quick == b.options.Quick {
@@ -124,8 +127,12 @@ func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			b.columnOffset = min(b.columnOffset+1, max(0, len(all)-2))
 		}
 	case "m":
-		if b.collection.Kind == resource.Pods {
+		switch b.collection.Kind {
+		case resource.Pods:
 			b.absolute = !b.absolute
+			b.columnOffset = 0
+		case resource.Nodes:
+			b.nodeWorkloads = !b.nodeWorkloads
 			b.columnOffset = 0
 		}
 	default:
@@ -135,10 +142,14 @@ func (m *Model) tableKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 }
 
 func (m *Model) quickChoices() []query.Quick {
-	if m.browser.collection.Kind == resource.Pods {
+	switch m.browser.collection.Kind {
+	case resource.Pods:
 		return query.QuickFilters()
+	case resource.Nodes, resource.Deployments:
+		return []query.Quick{query.None, query.Unhealthy}
+	default:
+		return nil
 	}
-	return []query.Quick{query.None, query.Unhealthy}
 }
 
 func (m *Model) columnChoices() []query.Column {
@@ -222,6 +233,9 @@ func (m *Model) tableSummary(width int) []string {
 		direction = "DESC"
 	}
 	summary := fmt.Sprintf("%d/%d  ·  Sort %s %s", len(b.table), len(b.inventory.Objects), b.options.Sort, direction)
+	if b.nodeWorkloads && b.collection.Kind == resource.Nodes {
+		summary += "  ·  Workload budgets"
+	}
 	if b.options.Quick != query.None {
 		quick := "Quick  " + string(b.options.Quick)
 		if ansi.StringWidth(summary+"  ·  "+quick) <= width && b.options.Text == "" && !b.filter.Focused() {

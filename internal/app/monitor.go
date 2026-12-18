@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
@@ -213,4 +215,51 @@ func jitter(id fleet.ID) time.Duration {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(id.Source + "\x00" + id.Context))
 	return time.Duration(int(h.Sum32()%7)-3) * time.Second
+}
+
+// Reason summarizes the evidence behind the displayed state.
+func (s Snapshot) Reason(now time.Time) string {
+	switch s.Summary.Connection.State {
+	case kube.Offline:
+		return "HTTPS endpoint could not be reached"
+	case kube.TimedOut:
+		return "HTTPS request timed out"
+	case kube.TLSRejected:
+		return "TLS peer verification failed"
+	case kube.Unauthorized:
+		return "API rejected the configured credentials"
+	case "":
+		return "Waiting for the first API check"
+	case kube.Responded:
+	default:
+		return string(s.Summary.Connection.State)
+	}
+	switch s.Health(now) {
+	case Stale:
+		return "Last readiness observation is stale"
+	case Degraded:
+		n, d := s.Summary.Nodes.Bad, s.Summary.Deployments.Bad
+		return fmt.Sprintf("%d nodes not ready · %d deployments below desired", n, d)
+	case Healthy:
+		return "Observed nodes and deployments are ready"
+	}
+	var reasons []string
+	for _, check := range []struct {
+		name string
+		ev   kube.Evidence
+	}{{"Nodes", s.Summary.Nodes}, {"Deployments", s.Summary.Deployments}} {
+		switch {
+		case check.ev.Read == "":
+			reasons = append(reasons, check.name+" unchecked")
+		case check.ev.Read != kube.Responded:
+			reasons = append(reasons, check.name+" "+string(check.ev.Read))
+		case check.ev.Truncated:
+			reasons = append(reasons, check.name+" page limit reached")
+		case check.ev.Unknown != 0:
+			reasons = append(reasons, check.name+" readiness unknown")
+		case check.ev.Total == 0:
+			reasons = append(reasons, check.name+" empty")
+		}
+	}
+	return strings.Join(reasons, " · ")
 }

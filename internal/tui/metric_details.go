@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/openkubes/ok-fleet/internal/metrics"
 	"github.com/openkubes/ok-fleet/internal/resource"
@@ -14,9 +13,11 @@ func (m *Model) metricDetails(width int) []string {
 	switch b.collection.Kind {
 	case resource.Pods:
 		report := metrics.Pod(o, b.details.PodMetrics, m.now())
-		out := []string{"", m.accent("POD METRICS"), metricState(b.details.PodMetrics.State, b.details.PodMetrics.Partial),
+		out := []string{m.section("Pod utilization"), metricState(b.details.PodMetrics.State, b.details.PodMetrics.Partial),
 			fmt.Sprintf("Sample age %s  ·  observed CPU %d/%d  ·  memory %d/%d",
 				age(m.now(), report.SampleAt), report.ObservedCPU, report.Expected, report.ObservedMemory, report.Expected)}
+		out = append(out, m.podBars(report.CPU, report.Memory, width)...)
+		out = append(out, m.section("Requests and limits"))
 		out = append(out, m.metricRows(report.CPU, report.Memory, width)...)
 		if o.Budget != (resource.Budget{}) {
 			out = append(out, "Pod-level budget  ·  "+budgetLine(o.Budget))
@@ -27,35 +28,42 @@ func (m *Model) metricDetails(width int) []string {
 		if len(o.Containers) > 0 {
 			c := o.Containers[min(b.container, len(o.Containers)-1)]
 			selected := report.Containers[c.Name]
-			out = append(out, "", m.accent("CONTAINER  ·  "+safe(c.Name)), c.Role+"  ·  "+c.State)
+			out = append(out, m.section("Container  ·  ")+safe(c.Name), c.Role+"  ·  "+c.State)
+			out = append(out, m.podBars(selected.CPU, selected.Memory, width)...)
 			out = append(out, m.metricRows(selected.CPU, selected.Memory, width)...)
-			for _, bar := range []struct {
-				label string
-				value metrics.Value
-			}{{"CPU limit", selected.CPU.ByLimit}, {"MEM limit", selected.Memory.ByLimit}} {
-				if bar.value.Current() {
-					blocks := 0
-					for i := 1; i <= 20; i++ {
-						if bar.value.AtLeast(int64(i * 5)) {
-							blocks++
-						}
-					}
-					out = append(out, bar.label+"  ["+strings.Repeat("#", blocks)+strings.Repeat(".", 20-blocks)+"]  "+m.ratioText(bar.value))
-				}
-			}
 		}
 		return out
 	case resource.Nodes:
-		report := metrics.NodeReport{}
-		report.Add(o, b.details.NodeMetrics.Samples[o.Name], m.now())
-		return []string{"", m.accent("NODE UTILIZATION"), metricState(string(b.details.NodeMetrics.State), b.details.NodeMetrics.Partial),
-			fmt.Sprintf("CPU  %s / %s allocatable  ·  %s", report.CPU.Used.CPU(),
-				metrics.Quantity(o.Allocatable.CPU, metrics.Unset).CPU(), m.ratioText(report.CPU.Percent())),
-			fmt.Sprintf("MEM  %s / %s allocatable  ·  %s", report.Memory.Used.Memory(),
-				metrics.Quantity(o.Allocatable.Memory, metrics.Unset).Memory(), m.ratioText(report.Memory.Percent()))}
+		report := metrics.NodeMeasures(o, b.details.NodeMetrics.Samples[o.Name], m.now())
+		out := []string{m.section("Node utilization")}
+		if info := metricState(string(b.details.NodeMetrics.State), b.details.NodeMetrics.Partial); info != "" {
+			out = append(out, m.muted(info))
+		}
+		out = append(out, m.bar(utilizationBar{Label: "CPU", Basis: "cores allocatable", Used: report.CPU.Used,
+			Total: report.CPU.Allocated, Format: metrics.Value.Cores}, width)...)
+		out = append(out, m.bar(utilizationBar{Label: "MEM", Basis: "allocatable", Used: report.Memory.Used,
+			Total: report.Memory.Allocated, Format: metrics.Value.GiB}, width)...)
+		return out
 	default:
 		return nil
 	}
+}
+
+func (m *Model) podBars(cpu, memory metrics.Measure, width int) []string {
+	var lines []string
+	for _, data := range []struct {
+		label string
+		m     metrics.Measure
+		unit  func(metrics.Value) string
+	}{{"CPU", cpu, metrics.Value.CPU}, {"MEM", memory, metrics.Value.Memory}} {
+		basis, total := "limit", data.m.Limit
+		if !total.Positive() && data.m.Request.Positive() {
+			basis, total = "request", data.m.Request
+		}
+		lines = append(lines, m.bar(utilizationBar{Label: data.label + " " + basis, Basis: basis,
+			Used: data.m.Usage, Total: total, Format: data.unit}, width)...)
+	}
+	return lines
 }
 
 func (m *Model) metricRows(cpu, mem metrics.Measure, width int) []string {

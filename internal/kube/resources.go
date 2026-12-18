@@ -67,20 +67,27 @@ func (c *Client) inventoryPath(collection resource.Collection, ns, name string) 
 	return d, root, true
 }
 
-func (c *Client) Inventory(ctx context.Context, collection resource.Collection, scope resource.Scope) Inventory {
-	d, path, ok := c.inventoryPath(collection, scope.Namespace, "")
-	if !ok {
-		return Inventory{State: Forbidden}
-	}
-	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
-	defer cancel()
-	fetch := func(token string, into any) State {
+func (c *Client) inventoryPages(ctx context.Context, path, node string) func(string, any) State {
+	return func(token string, into any) State {
 		q := url.Values{"limit": {pageLimit}}
+		if node != "" {
+			q.Set("fieldSelector", "spec.nodeName="+node)
+		}
 		if token != "" {
 			q.Set("continue", token)
 		}
 		return c.get(ctx, path, q.Encode(), maxPageBytes, into)
 	}
+}
+
+func (c *Client) Inventory(ctx context.Context, collection resource.Collection, scope resource.Scope) Inventory {
+	d, path, ok := c.inventoryPath(collection, scope.Namespace, "")
+	if !ok || scope.Node != "" && (collection.Kind != resource.Pods || len(validation.IsDNS1123Subdomain(scope.Node)) != 0) {
+		return Inventory{State: Forbidden}
+	}
+	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	defer cancel()
+	fetch := c.inventoryPages(ctx, path, scope.Node)
 	switch collection.Kind {
 	case resource.Pods:
 		return inventory(fetch, d, scope, podObject)
@@ -116,6 +123,9 @@ func (c *Client) InventoryWithMetrics(ctx context.Context, collection resource.C
 		out.PodMetrics = c.podFeed(ctx, scope)
 	case resource.Nodes:
 		out.NodeMetrics = c.nodeFeed(ctx)
+		c.addNodeWorkloads(ctx, out.Objects, "")
+	case resource.Services:
+		c.addServiceEndpoints(ctx, out.Objects, scope.Namespace)
 	}
 	return out
 }
@@ -130,6 +140,11 @@ func (c *Client) ObjectWithMetrics(ctx context.Context, collection resource.Coll
 		out.PodMetrics = c.podUsage(ctx, key)
 	case resource.Nodes:
 		out.NodeMetrics = c.nodeFeed(ctx)
+		c.addNodeWorkloads(ctx, []resource.Object{out.Object}, key.Name)
+	case resource.Services:
+		objects := []resource.Object{out.Object}
+		c.addServiceEndpoints(ctx, objects, key.Namespace)
+		out.Object = objects[0]
 	}
 	return out
 }
@@ -187,6 +202,7 @@ func inventory[T any](fetch func(string, any) State, d resource.Definition, scop
 		for _, raw := range p.Items {
 			o := project(raw)
 			if o.UID == "" || len(validation.IsDNS1123Subdomain(o.Name)) != 0 || seen[o.UID] ||
+				scope.Node != "" && o.NodeName != scope.Node ||
 				(d.Namespaced && (len(validation.IsDNS1123Label(o.Namespace)) != 0 || scope.Namespace != "" && o.Namespace != scope.Namespace)) ||
 				(!d.Namespaced && o.Namespace != "") {
 				out.State = Unexpected
@@ -250,6 +266,7 @@ func field(label, value string) resource.Field { return resource.Field{Label: la
 
 func podObject(p corev1.Pod) resource.Object {
 	out := object(p.ObjectMeta, string(p.Status.Phase), field("Node", p.Spec.NodeName))
+	out.NodeName = p.Spec.NodeName
 	if p.Spec.Resources != nil {
 		out.Budget = budget(*p.Spec.Resources)
 	}
@@ -278,7 +295,7 @@ func podObject(p corev1.Pod) resource.Object {
 			out.Ready = condition.Status == corev1.ConditionTrue
 			out.Unhealthy = out.Unhealthy || condition.Status == corev1.ConditionFalse && p.Status.Phase != corev1.PodSucceeded
 		}
-		out.Fields = append(out.Fields, field("Condition "+string(condition.Type), string(condition.Status)))
+		out.Checks = append(out.Checks, resource.Check{Type: string(condition.Type), Status: string(condition.Status), Reason: condition.Reason})
 	}
 	switch {
 	case p.Status.Phase == corev1.PodFailed:
@@ -328,28 +345,62 @@ func container(name, role string, statuses []corev1.ContainerStatus) resource.Co
 }
 
 func nodeObject(n corev1.Node) resource.Object {
-	state := "Unknown"
-	var fields []resource.Field
+	out := object(n.ObjectMeta, "Unknown")
 	for _, c := range n.Status.Conditions {
-		fields = append(fields, field("Condition "+string(c.Type), string(c.Status)))
+		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason})
 		if c.Type == corev1.NodeReady {
-			if c.Status == corev1.ConditionTrue {
-				state = "Ready"
-			} else if c.Status == corev1.ConditionFalse {
-				state = "Not ready"
+			switch c.Status {
+			case corev1.ConditionTrue:
+				out.Status, out.Condition = "Ready", resource.Healthy
+			case corev1.ConditionFalse:
+				out.Status, out.Condition, out.Unhealthy = "Not ready", resource.Degraded, true
 			}
 		}
 	}
-	out := object(n.ObjectMeta, state, fields...)
-	out.Allocatable = amounts(n.Status.Allocatable)
-	out.Unhealthy = state == "Not ready"
-	switch state {
-	case "Ready":
-		out.Condition = resource.Healthy
-	case "Not ready":
-		out.Condition = resource.Degraded
+	if n.Spec.Unschedulable {
+		out.Fields = append(out.Fields, field("Scheduling", "Cordoned"))
+		if out.Condition == resource.Healthy {
+			out.Status, out.Condition = "Cordoned", resource.Pending
+		}
 	}
+	var roles []string
+	for name := range n.Labels {
+		if role, ok := strings.CutPrefix(name, "node-role.kubernetes.io/"); ok && role != "" {
+			roles = append(roles, role)
+		}
+	}
+	if role := n.Labels["kubernetes.io/role"]; role != "" {
+		roles = append(roles, role)
+	}
+	slices.Sort(roles)
+	out.Allocatable = amounts(n.Status.Allocatable)
+	out.NodeInfo = &resource.NodeInfo{
+		Roles: strings.Join(slices.Compact(roles), ", "), Version: n.Status.NodeInfo.KubeletVersion,
+		Capacity: amounts(n.Status.Capacity), PodCapacity: quantity(n.Status.Capacity, corev1.ResourcePods),
+		AllocatablePods: quantity(n.Status.Allocatable, corev1.ResourcePods),
+	}
+	extended := make(map[corev1.ResourceName]bool)
+	for _, values := range []corev1.ResourceList{n.Status.Capacity, n.Status.Allocatable} {
+		for name := range values {
+			if strings.Contains(string(name), "/") {
+				extended[name] = true
+			}
+		}
+	}
+	for name := range extended {
+		out.NodeInfo.Extended = append(out.NodeInfo.Extended, resource.ResourceCapacity{
+			Name: string(name), Capacity: quantity(n.Status.Capacity, name), Allocatable: quantity(n.Status.Allocatable, name),
+		})
+	}
+	slices.SortFunc(out.NodeInfo.Extended, func(a, b resource.ResourceCapacity) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+func quantity(list corev1.ResourceList, key corev1.ResourceName) string {
+	if q, exists := list[key]; exists {
+		return q.String()
+	}
+	return ""
 }
 
 func deploymentObject(d appsv1.Deployment) resource.Object {
@@ -378,15 +429,41 @@ func deploymentObject(d appsv1.Deployment) resource.Object {
 		field("Available", fmt.Sprint(d.Status.AvailableReplicas)), field("Ready", fmt.Sprint(d.Status.ReadyReplicas)))
 	out.Condition = condition
 	out.Unhealthy = condition == resource.Degraded || condition == resource.Failed
+	for _, c := range d.Status.Conditions {
+		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason})
+	}
 	return out
 }
 
 func serviceObject(s corev1.Service) resource.Object {
 	var ports []string
 	for _, p := range s.Spec.Ports {
-		ports = append(ports, fmt.Sprintf("%d/%s", p.Port, p.Protocol))
+		port := fmt.Sprintf("%d/%s", p.Port, p.Protocol)
+		if p.NodePort != 0 {
+			port += fmt.Sprintf(" → %d", p.NodePort)
+		}
+		ports = append(ports, port)
 	}
-	return object(s.ObjectMeta, string(s.Spec.Type), field("Cluster IP", s.Spec.ClusterIP), field("Ports", strings.Join(ports, ", ")))
+	external := slices.Clone(s.Spec.ExternalIPs)
+	for _, a := range s.Status.LoadBalancer.Ingress {
+		external = append(external, a.IP, a.Hostname)
+	}
+	if s.Spec.ExternalName != "" {
+		external = append(external, s.Spec.ExternalName)
+	}
+	var unique []string
+	for _, a := range external {
+		if a != "" && !slices.Contains(unique, a) {
+			unique = append(unique, a)
+		}
+	}
+	cluster := s.Spec.ClusterIPs
+	if len(cluster) == 0 && s.Spec.ClusterIP != "" {
+		cluster = []string{s.Spec.ClusterIP}
+	}
+	return object(s.ObjectMeta, "", field("Type", string(s.Spec.Type)),
+		field("Cluster IP", strings.Join(cluster, ", ")), field("External", strings.Join(unique, ", ")),
+		field("Ports", strings.Join(ports, ", ")))
 }
 
 func ingressObject(i networkingv1.Ingress) resource.Object {

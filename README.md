@@ -21,7 +21,7 @@ For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenS
 ```sh
 python3.12 -m venv /tmp/okf-ux-env
 /tmp/okf-ux-env/bin/python -m pip install -r scripts/ux-requirements.txt
-python3 scripts/bounded.py 110 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
+python3 scripts/bounded.py 150 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
   --binary bin/okf --output /tmp/okf-ux --font /System/Library/Fonts/Menlo.ttc
 ```
 
@@ -33,13 +33,13 @@ OK Fleet opens Pods in the active context’s configured namespace using `KUBECO
 
 Directory scans read immediate entries and add selectable contexts. A startup with only directory inputs, a missing current context or a blocked active configuration waits for selection. OK Fleet leaves kubeconfig files and their `current-context` values intact.
 
-Set aliases with repeatable `--alias 'NAME=FILE#CONTEXT'` flags. A row’s identity is its canonical source and its exact context name. The explorer marks duplicate names even when a filter displays only one of them.
+Set aliases with repeatable `--alias 'NAME=FILE#CONTEXT'` flags. A target label uses its first sorted alias, then a descriptive cluster name, context name, or kubeconfig filename. Generic names such as `default` fall through, so a file named `ok-infra.yaml` can display `ok-infra` even when its cluster and context are both named `default`. The last fallback is the configured API host. A row’s identity is its canonical source and its exact context name. The explorer marks duplicate names even when a filter displays only one of them.
 
 Press `c` to open the context explorer, `/` to filter and Enter to connect to the highlighted source and open target health. Press `i` to see discovery issues. Press `r` in the explorer to rescan and reconnect to the configured active context. The app checks each connection’s source revision around API reads.
 
 ## Fleet dashboard
 
-Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously connected targets stay in the fleet monitor until stopped from the palette, rescanned or closed.
+Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously opened targets stay in the fleet monitor until stopped from the palette, rescanned or closed. The dashboard counts discovered targets, connected targets with a recent successful API probe, and monitored targets with an active session. Target health explains incomplete readiness evidence, observed degradation and connection failures.
 
 For each connected target, the app polls its configured HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
 
@@ -59,18 +59,18 @@ Press `x` for Pods or open the command palette with `:`. Type `ns` for the names
 | `:ing` | Ingresses |
 | `:crd` | CRD definitions |
 
-Use `[` and `]` to cycle resource types. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. A forbidden list displays the authorization result. Use `r` to refresh, `?` for contextual help and Esc to return.
+Use `[` and `]` to cycle resource types. In Node details, press `p` to open Pods scheduled on that node in the selected namespace. Select All Namespaces to see the node's authorized workloads across namespaces. Esc returns from the node-scoped list to Nodes. Tables show compact ages and details show exact UTC creation timestamps. Enter opens structured details. Pod details show app, init, sidecar and ephemeral containers and their current state, readiness and restarts. A forbidden list displays the authorization result. Use `r` to refresh, `?` for contextual help and Esc to return.
 
 For an approved custom resource, provide `--allow-crd GROUP/VERSION/RESOURCE@namespaced` or `@cluster`. In a CRD detail, select a served version and press `v` to browse allowed instances. A custom-resource instance exposes only identity and creation time. If definitions are forbidden, configured groups can use their version discovery endpoints for a metadata-only catalog. Kubernetes RBAC must also grant each selected resource and scope.
 
 ## Metrics, sorting and filters
 
-Pods and Nodes use the optional Kubernetes Metrics API. CPU is displayed in millicores and memory working set in Mi/Gi. Pod ratios use the ratio of sums across currently running application containers and restartable init sidecars. One-shot init and ephemeral containers are separate in details. Pod-level budgets and overhead are shown separately from observed-container totals.
+Pods and Nodes use the optional Kubernetes Metrics API. Pod CPU uses millicores. Node and fleet CPU use cores, and node and fleet memory use GiB. Service type, addresses and ports appear independently of ready EndpointSlice counts. A missing or denied endpoint list is displayed as unavailable. Pod ratios use the ratio of sums across currently running application containers and restartable init sidecars. One-shot init and ephemeral containers are separate in details. Pod-level budgets and overhead are shown separately from observed-container totals.
 
-Press `m` to toggle the Pod operations and absolute metrics presets. Press `s` for the sort column and `d` inside the sort menu to switch direction. Press `/` to filter by name, namespace or status, `p` for quick filters and `w` to toggle columns. Use `--near-limit` to set the threshold, which defaults to 90%. Filters and numeric ordering use normalized, unrounded values, and missing values always sort last. Use `[` and `]` in Pod details to select a container.
+Press `m` to toggle the Pod operations and absolute metrics presets, or to switch the Nodes table to workload budgets. The node workload table aggregates declared effective requests and limits for visible, nonterminal assigned Pods, with init containers, sidecars, overhead and Pod-level budgets accounted for by the Kubernetes resource helper. Counts and budgets require a Pod list. Partial reads are marked. Node and extended resources show advertised allocatable and capacity values; GPU utilization requires its own telemetry. Press `s` for the sort column and `d` inside the sort menu to switch direction. Press `/` to filter by name, namespace or status, `p` for quick filters and `w` to toggle columns. Use `--near-limit` to set the threshold, which defaults to 90%. Filters and numeric ordering use normalized, unrounded values, and missing values always sort last. Use `[` and `]` in Pod details to select a container.
 
 The dashboard weights node and fleet utilization by allocatable resources over matching observed nodes. Counts display reading coverage, and asterisks mark partial utilization. Metrics age out at 60 seconds. A tilde marks a displayed last-known value. Stale values are excluded from current numeric filters and fleet aggregation. Use the already scoped read-only session to refresh a resource view with `r`.
 
-Operations columns retain CPU/request, CPU/limit, memory/request and memory/limit. Narrow terminals prioritize the ratios and keep the resource name pinned during horizontal scrolling. The selected sort column shows its direction. Ratio thresholds use exact values and can be set with `--utilization-warn` and `--utilization-critical` (defaults 90% and 100%). The table uses `!` for warning, `!!` for critical, `~` for stale, `N/A` for unavailable and `partial` for incomplete. Those markers remain visible in monochrome.
+Operations columns retain CPU/request, CPU/limit, memory/request and memory/limit. Narrow terminals prioritize the ratios and keep the resource name pinned during horizontal scrolling. The selected sort column shows its direction. Ratio thresholds use exact values and can be set with `--utilization-warn` and `--utilization-critical` (defaults 70% and 90%). The table uses `!` for warning, `!!` for critical, `~` for stale, `N/A` for unavailable and `partial` for incomplete. Those markers remain visible in monochrome. Fleet Overview and Node, Pod and Container details share a responsive bar. It shows the full percentage even when the fill reaches the end. Use `--ascii` for ASCII bars. The bar's label identifies the denominator and its thresholds express utilization only.
 
 Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) and an independent approval gate.

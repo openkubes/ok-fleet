@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -53,6 +54,18 @@ func (m *Model) accent(s string) string {
 func (m *Model) muted(s string) string {
 	color := lipgloss.LightDark(m.dark)(lipgloss.Color("#4b5563"), lipgloss.Color("#94a3b8"))
 	return lipgloss.NewStyle().Foreground(color).Render(s)
+}
+
+func (m *Model) styleSearch(input *textinput.Model) {
+	styles := textinput.DefaultStyles(m.dark)
+	colors := lipgloss.LightDark(m.dark)
+	ink := colors(lipgloss.Color("#101419"), lipgloss.Color("#f1f5f9"))
+	canvas := colors(lipgloss.Color("#e2e8f0"), lipgloss.Color("#253349"))
+	hint := colors(lipgloss.Color("#334155"), lipgloss.Color("#cbd5e1"))
+	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(ink).Bold(true)
+	styles.Focused.Text = lipgloss.NewStyle().Foreground(ink).Background(canvas)
+	styles.Focused.Placeholder = lipgloss.NewStyle().Foreground(hint).Background(canvas)
+	input.SetStyles(styles)
 }
 
 func (m *Model) focusTitle(label string) string {
@@ -177,7 +190,7 @@ func (m *Model) explorerLines() []string {
 	aliasWidth := 14
 	sourceWidth := m.width - 4 - aliasWidth - contextWidth - 26
 	if wide {
-		lines = append(lines, m.muted("   "+cell("ALIAS", aliasWidth)+cell("CONTEXT", contextWidth)+
+		lines = append(lines, m.muted("   "+cell("TARGET", aliasWidth)+cell("CONTEXT", contextWidth)+
 			cell("SOURCE", sourceWidth)+" "+cell("CURRENT", 9)+"CONNECTION"))
 	} else {
 		lines = append(lines, m.muted("   CONTEXT / SOURCE / CONNECTION"))
@@ -198,10 +211,7 @@ func (m *Model) explorerLines() []string {
 		}
 		var row string
 		if wide {
-			alias := strings.Join(e.Aliases, ", ")
-			if alias == "" {
-				alias = "—"
-			}
+			alias := e.DisplayName()
 			link := tail(safe(e.ID.Source), sourceWidth)
 			row = cell(alias, aliasWidth) + cell(name, contextWidth) + cell(link, sourceWidth) + " " +
 				cell(current, 9) + status
@@ -244,22 +254,29 @@ func (m *Model) panelLines() []string {
 			body = append(body, s)
 		}
 	case help:
+		if m.back == explorer {
+			body = []string{m.breadcrumb(), "",
+				"/  Search contexts    ↑ ↓  Select a source    Enter  Connect",
+				"i  Discovery issues    r  Rescan kubeconfig sources    Esc  Fleet    q  Quit",
+			}
+			break
+		}
 		body = []string{m.breadcrumb(), "",
 			"Tab  Focus fleet or content    f  Fullscreen    o  Fleet overview",
 			":ns or n  Select a namespace    c  Contexts    x  Pods",
 			":po  Pods    :svc  Services    :deploy  Deployments    :no  Nodes",
 			":ing  Ingresses    :crd  CRDs",
-			"↑ ↓  Select or scroll     Enter  Open    r  Refresh    Esc  Back    q  Quit",
+			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
 		}
 		if m.browser != nil {
-			body = append(body, "",
-				"/  Filter rows    s  Sort    d  Flip direction in sort menu    p  Quick filters",
-				"m  Pod metrics preset    w  Columns    ← →  Scroll columns",
-				"[ ]  Resource type, container or served CRD version    v  Open allowed CRD instances",
-				"Status   ✓ healthy   ! degraded   … pending   × failed",
-				"Ratios   ! warning   !! critical   ~ stale   N/A unavailable   partial incomplete")
-		} else if m.back == explorer {
-			body = append(body, "/  Search contexts    i  Discovery issues    r  Rescan kubeconfig sources")
+			body = append(body, "", strings.Join(m.resourceActions(), "    "),
+				"Status   ✓ healthy   ! degraded   … pending   × failed")
+			switch m.browser.collection.Kind {
+			case resource.Pods, resource.Nodes:
+				body = append(body, "Ratios   ! warning   !! critical   ~ stale   N/A unavailable   partial incomplete")
+			}
+		} else {
+			body = append(body, "Enter  Connect and show target health")
 		}
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(body, "\n"), max(1, m.width), true), "\n")

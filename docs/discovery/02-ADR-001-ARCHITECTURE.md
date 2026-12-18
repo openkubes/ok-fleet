@@ -57,6 +57,10 @@ Allow finite list pagination (`limit`, opaque `continue`) and typed, validated s
 
 The Run 4 operator refinement allows bounded `GET` lists for namespaces and exact `networking.k8s.io/v1` Ingress list and detail paths. Namespace discovery needs cluster-scoped namespace `list`. Ingress reads require corresponding `get,list` grants. A scoped request checks its own authorization even if the namespace catalog is forbidden.
 
+The final Run 4 refinement adds exact list-only `discovery.k8s.io/v1` EndpointSlice reads for Service evidence. Join only to the same namespace and Service label, reject a conflicting Service owner UID, and deduplicate matching backend identities. Endpoints grant independent `list` coverage. Show an unavailable or partial count on denial or incomplete pagination. [EndpointSlice semantics](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
+
+Node workload budgets come from one bounded Pod list per node inventory and a node-filtered list for a Node detail. Use the pinned Kubernetes resource helper for declared effective Pod requests and limits. Exclude terminal and unassigned Pods. The guard accepts exact `spec.nodeName=NAME` only on Pod list routes. Keep pagination limits, native RBAC and namespace checks, and reject payloads that do not match the requested node. Advertised extended resources are capacity evidence. [Supported Pod field selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/)
+
 The [port-forwarding proposal](04-PORT-FORWARDING-PROPOSAL.md) describes a separate capability and approval gate. The Run 4 read policy continues to deny upgrades and port-forwarding subresources.
 
 ### Initial load budget to qualify

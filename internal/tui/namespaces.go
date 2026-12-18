@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -41,6 +42,7 @@ func (m *Model) openNamespacePicker() tea.Cmd {
 	}
 	m.closeNamespacePicker()
 	input := textinput.New()
+	m.styleSearch(&input)
 	input.Prompt, input.Placeholder, input.CharLimit = "Find  ", "namespace name", 63
 	input.SetWidth(max(1, m.width-8))
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -123,7 +125,9 @@ func (m *Model) namespaceKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.screen = dashboard
 		if b := m.browser; b != nil {
 			if d, ok := b.collection.Definition(); ok && d.Namespaced {
+				node := b.scope.Node
 				m.setDefaultScope()
+				b.scope.Node = node
 				return m.loadResource(false)
 			}
 		}
@@ -157,7 +161,12 @@ func (m *Model) selectedScope() resource.Scope {
 
 func (m *Model) namespaceLines() []string {
 	p := m.namespacePicker
-	out := []string{m.breadcrumb(), p.input.View()}
+	selected := m.selectedScope().Namespace
+	active := selected
+	if active == "" {
+		active = "All Namespaces"
+	}
+	out := []string{m.breadcrumb(), p.input.View(), fmt.Sprintf("%d discovered  ·  Active  %s", len(p.names), safe(active))}
 	switch {
 	case p.loading:
 		out = append(out, "Loading namespaces…")
@@ -175,6 +184,9 @@ func (m *Model) namespaceLines() []string {
 	start, end := selectedRange(p.selected, len(choices), max(1, m.panelHeight()-len(out)))
 	for i := start; i < end; i++ {
 		name := safe(choices[i].label)
+		if choices[i].name == selected {
+			name += "  ✓ active"
+		}
 		if i == p.selected {
 			out = append(out, m.accent(" › "+name))
 		} else {

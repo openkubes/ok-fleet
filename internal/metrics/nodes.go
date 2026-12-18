@@ -14,6 +14,15 @@ type Coverage struct {
 
 func (c Coverage) Percent() Value { return Ratio(c.Used, c.Allocated) }
 
+// NodeMeasures keeps the denominator and observation state for a single node.
+func NodeMeasures(node resource.Object, sample Sample, now time.Time) NodeReport {
+	cpu, memory := usage(sample, node.Created, now)
+	return NodeReport{
+		CPU:    Coverage{Used: cpu, Allocated: Quantity(node.Allocatable.CPU, Unset)},
+		Memory: Coverage{Used: memory, Allocated: Quantity(node.Allocatable.Memory, Unset)},
+	}
+}
+
 type nodeObservation struct {
 	allocated resource.Amounts
 	created   time.Time

@@ -15,14 +15,14 @@ import (
 	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
-func targetName(e fleet.Entry) string {
-	if len(e.Aliases) > 0 {
-		return e.Aliases[0]
+func (m *Model) targetName(e fleet.Entry) string {
+	name := e.DisplayName()
+	for _, other := range m.fleetRows {
+		if other.ID != e.ID && other.DisplayName() == name {
+			return name + " · " + e.ID.Context + "@" + filepath.Base(e.ID.Source)
+		}
 	}
-	if e.Duplicate {
-		return e.ID.Context + " · " + filepath.Base(e.ID.Source)
-	}
-	return e.ID.Context
+	return name
 }
 
 func connection(s app.Status) string {
@@ -51,13 +51,6 @@ func (m *Model) unmonitoredStatus(e fleet.Entry) string {
 	}
 }
 
-func age(now, stamp time.Time) string {
-	if stamp.IsZero() {
-		return "—"
-	}
-	return max(0, now.Sub(stamp)).Truncate(time.Second).String()
-}
-
 func (m *Model) cols() (sidebar, body int) {
 	if m.full || m.width < 68 {
 		return 0, m.width
@@ -76,15 +69,7 @@ func (m *Model) identity() (target, scope, view string) {
 		return "—", "—", "Overview"
 	}
 	e := m.fleetRows[m.active]
-	target = safe(e.Cluster + "/" + e.ID.Context)
-	if e.Duplicate || e.Cluster == "default" && e.ID.Context == "default" {
-		file := filepath.Base(e.ID.Source)
-		label := strings.TrimSuffix(file, filepath.Ext(file))
-		if len(e.Aliases) != 0 {
-			label = e.Aliases[0]
-		}
-		target = safe(label) + " · " + target
-	}
+	target = safe(m.targetName(e))
 	scope = scopeLabel(m.selectedScope())
 	view = "Overview"
 	switch {
@@ -155,11 +140,11 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 		title = m.accent("▶ FLEET")
 	}
 	out := []string{title}
-	count := max(1, (height-1)/2)
+	count := max(1, (height-1)/3)
 	start, end := selectedRange(m.active, len(m.fleetRows), count)
 	for i := start; i < end; i++ {
 		e := m.fleetRows[i]
-		name := safe(targetName(e))
+		name := safe(m.targetName(e))
 		prefix := "  "
 		if i == m.active {
 			prefix = "› "
@@ -189,7 +174,14 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 				tone = resource.Failed
 			}
 		}
-		out = append(out, fit(prefix+name, width), "  "+m.conditionStyle(tone, safe(status)))
+		reason := "Discovered"
+		if monitored {
+			reason = "Monitored"
+			if i == m.active && !s.Latest.Observed.IsZero() {
+				reason = s.Latest.Reason(now)
+			}
+		}
+		out = append(out, fit(prefix+name, width), "  "+m.conditionStyle(tone, safe(status)), m.muted(fit("  "+reason, width)))
 	}
 	return out
 }
@@ -201,22 +193,39 @@ func selectedRange(active, length, count int) (int, int) {
 
 func (m *Model) overview(width, height int, now time.Time) []string {
 	head := m.focusTitle("FLEET HEALTH")
-	out := []string{head, m.muted(fmt.Sprintf("%d monitored  ·  %d discovered", m.monitor.Count(), len(m.fleetRows)))}
+	out := []string{head}
 	var fleetMetrics metrics.NodeReport
 	fleetMetrics.Complete = true
-	var contributing int
+	var contributing, connected int
+	var cpuStale, memStale bool
 	for _, e := range m.fleetRows {
 		if status, ok := m.monitor.Status(e.ID); ok {
+			if status.Latest.Summary.Connection.State == kube.Responded && status.Latest.Health(now) != app.Stale {
+				connected++
+			}
 			report := status.Latest.Summary.Utilization.Current(now)
 			if report.CPU.Observed > 0 || report.Memory.Observed > 0 {
 				contributing++
 			}
+			cpuStale = cpuStale || report.CPU.Used.State == metrics.Stale
+			memStale = memStale || report.Memory.Used.State == metrics.Stale
 			fleetMetrics.Combine(report, now)
 		}
 	}
-	out = append(out, m.muted(fmt.Sprintf("Observed CPU %s · MEM %s · %d/%d targets%s",
-		fleetMetrics.CPU.Percent().Percent(), fleetMetrics.Memory.Percent().Percent(), contributing, m.monitor.Count(),
-		coverageMark(fleetMetrics))))
+	out = append(out, m.muted(fmt.Sprintf("%d discovered  ·  %d connected  ·  %d monitored", len(m.fleetRows), connected, m.monitor.Count())))
+	if m.monitor.Count() > 0 {
+		if cpuStale && fleetMetrics.CPU.Observed == 0 {
+			fleetMetrics.CPU.Used.State = metrics.Stale
+		}
+		if memStale && fleetMetrics.Memory.Observed == 0 {
+			fleetMetrics.Memory.Used.State = metrics.Stale
+		}
+		out = append(out, m.muted(fmt.Sprintf("Metrics coverage  %d/%d monitored targets", contributing, m.monitor.Count())))
+		out = append(out, m.bar(utilizationBar{Label: "CPU", Basis: "cores allocatable", Used: fleetMetrics.CPU.Used,
+			Total: fleetMetrics.CPU.Allocated, Format: metrics.Value.Cores, Partial: !fleetMetrics.Complete}, width)...)
+		out = append(out, m.bar(utilizationBar{Label: "MEM", Basis: "allocatable", Used: fleetMetrics.Memory.Used,
+			Total: fleetMetrics.Memory.Allocated, Format: metrics.Value.GiB, Partial: !fleetMetrics.Complete}, width)...)
+	}
 	if m.startupNote != "" {
 		out = append(out, m.muted(m.startupNote+" Select a target with Enter."))
 	} else if m.catalog != nil {
@@ -238,7 +247,7 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 	for i := start; i < end; i++ {
 		e := m.fleetRows[i]
 		s, monitored := m.monitor.Status(e.ID)
-		name := safe(targetName(e))
+		name := safe(m.targetName(e))
 		conn, health, stamp := m.unmonitoredStatus(e), "—", "—"
 		n, d, cpu, memory := "—", "—", "—", "—"
 		if monitored {
@@ -285,6 +294,7 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 	s, monitored := m.monitor.Status(e.ID)
 	out := []string{
 		m.focusTitle("TARGET HEALTH"), "",
+		"Target   " + safe(e.DisplayName()),
 		"Context  " + safe(e.ID.Context),
 		"Cluster  " + safe(e.Cluster),
 		"Source   " + safe(e.ID.Source),
@@ -307,7 +317,8 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 		health := last.Health(now)
 		out = append(out,
 			"Connection  "+connection(s)+"  ·  "+safe(last.Summary.Connection.Version),
-			"Health      "+string(health)+"  ·  sampled "+age(now, last.Observed)+" ago", "")
+			"Health      "+string(health)+"  ·  sampled "+age(now, last.Observed)+" ago",
+			"Evidence    "+safe(last.Reason(now)))
 		if s.Checking {
 			out = append(out, "Refresh in progress")
 		}

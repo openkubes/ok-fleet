@@ -111,6 +111,7 @@ func (c Collection) Definition() (Definition, bool) {
 // Scope uses an empty namespace for an explicit all-namespaces list.
 type Scope struct {
 	Namespace string
+	Node      string
 }
 
 type Key struct {
@@ -145,17 +146,61 @@ const (
 	Failed
 )
 
+// ReadCoverage describes auxiliary API evidence independently of the object.
+type ReadCoverage struct {
+	State              string
+	Available, Partial bool
+}
+
+type Endpoints struct {
+	ReadCoverage
+	Ready, Total int
+}
+
+type Workloads struct {
+	ReadCoverage
+	Pods   int
+	Budget Budget
+}
+
+type ResourceCapacity struct {
+	Name, Capacity, Allocatable string
+}
+
+type NodeInfo struct {
+	Roles, Version  string
+	Capacity        Amounts
+	PodCapacity     string
+	AllocatablePods string
+	Extended        []ResourceCapacity
+	Workloads       Workloads
+}
+
+type Check struct{ Type, Status, Reason string }
+
 // Object deliberately exposes only structured display fields.
 type Object struct {
 	Key
 	Created               time.Time
-	Status                string
+	Status, NodeName      string
 	Condition             Condition
 	Fields                []Field
+	Checks                []Check
+	Endpoints             Endpoints
+	NodeInfo              *NodeInfo
 	Containers            []Container
 	Customs               []CustomType
 	Budget                Budget
 	Overhead, Allocatable Amounts
 	Ready, Unhealthy      bool
 	Restarts              int64
+}
+
+func (o Object) Field(label string) string {
+	for _, f := range o.Fields {
+		if f.Label == label {
+			return f.Value
+		}
+	}
+	return ""
 }

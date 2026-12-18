@@ -89,8 +89,18 @@ func (v Value) AtLeast(n int64) bool {
 
 func (v Value) CPU() string { return v.display(1000, 1, "m", 0) }
 
+func (v Value) Cores() string {
+	text := v.display(1, 1, "", 3)
+	if v.Number != nil && (v.Current() || v.State == Stale) {
+		return strings.TrimRight(strings.TrimRight(text, "0"), ".")
+	}
+	return text
+}
+
+func (v Value) GiB() string { return v.display(1, 1<<30, " GiB", 1) }
+
 func (v Value) Memory() string {
-	if v.AtLeast(1 << 30) {
+	if v.Number != nil && (v.Current() || v.State == Stale) && v.Number.Cmp(big.NewRat(1<<30, 1)) >= 0 {
 		return v.display(1, 1<<30, "Gi", 1)
 	}
 	return v.display(1, 1<<20, "Mi", 0)

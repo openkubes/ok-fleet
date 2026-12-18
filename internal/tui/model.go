@@ -60,6 +60,7 @@ type Model struct {
 	nearLimit         int64
 	utilWarning       int64
 	utilCritical      int64
+	ascii             bool
 	namespaceByTarget map[fleet.ID]string
 	namespacePicker   *namespacePicker
 }
@@ -77,7 +78,7 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 	return &Model{
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
-		width: 100, height: 28, nearLimit: 90, utilWarning: 90, utilCritical: 100,
+		width: 100, height: 28, nearLimit: 90, utilWarning: 70, utilCritical: 90,
 		notes: make(map[fleet.ID]error), namespaceByTarget: make(map[fleet.ID]string),
 	}
 }
@@ -102,6 +103,8 @@ func (m *Model) SetNearLimit(value int64) { m.nearLimit = value }
 func (m *Model) SetUtilizationThresholds(warning, critical int64) {
 	m.utilWarning, m.utilCritical = warning, critical
 }
+
+func (m *Model) SetASCII(value bool) { m.ascii = value }
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.discover(), clockTick(), tea.RequestBackgroundColor)
@@ -173,6 +176,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
+		m.styleSearch(&m.filter)
+		m.styleSearch(&m.command)
+		if p := m.namespacePicker; p != nil {
+			m.styleSearch(&p.input)
+		}
+		if b := m.browser; b != nil {
+			m.styleSearch(&b.filter)
+		}
 	case discovered:
 		if msg.sequence != m.discoverySeq {
 			return m, nil

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openkubes/ok-fleet/internal/metrics"
+
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -29,6 +31,7 @@ type resourceView struct {
 	expire                             time.Time
 	filter                             textinput.Model
 	absolute                           bool
+	nodeWorkloads                      bool
 	hidden                             map[query.Column]bool
 	menu                               tableMenu
 	menuIndex, container, columnOffset int
@@ -75,6 +78,10 @@ func (m *Model) setDefaultScope() {
 }
 
 func (m *Model) openResource(collection resource.Collection) tea.Cmd {
+	return m.openResourceScope(collection, "")
+}
+
+func (m *Model) openResourceScope(collection resource.Collection, node string) tea.Cmd {
 	if m.loading || len(m.fleetRows) == 0 {
 		return nil
 	}
@@ -82,10 +89,12 @@ func (m *Model) openResource(collection resource.Collection) tea.Cmd {
 		filter := textinput.New()
 		filter.Prompt, filter.Placeholder, filter.CharLimit = "Filter  ", "name, namespace, status", 128
 		filter.SetWidth(26)
+		m.styleSearch(&filter)
 		m.browser = &resourceView{filter: filter, hidden: make(map[query.Column]bool),
 			options: query.Options{Sort: query.Name, NearLimit: m.nearLimit}}
 	}
 	m.setDefaultScope()
+	m.browser.scope.Node = node
 	m.detail, m.sidebar = false, false
 	if m.browser.collection != collection {
 		m.browser.filter.SetValue("")
@@ -174,11 +183,20 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		if b.inside && len(b.details.Object.Containers) > 0 {
 			b.container = min(max(0, b.container+delta), len(b.details.Object.Containers)-1)
-			b.scroll = 0
+			_, width := m.cols()
+			for i, line := range m.objectLines(width) {
+				if strings.Contains(ansi.Strip(line), "CONTAINER  ·") {
+					b.scroll = i
+					break
+				}
+			}
 			return nil, true
 		}
 		if b.inside && len(b.details.Object.Customs) > 0 {
 			b.custom = min(max(0, b.custom+delta), len(b.details.Object.Customs)-1)
+			return nil, true
+		}
+		if b.inside {
 			return nil, true
 		}
 		kinds := resource.Builtins()
@@ -193,6 +211,8 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			b.inside, b.loading = false, false
 			b.scroll = 0
 			m.rebuildTable()
+		} else if b.scope.Node != "" {
+			return m.openResource(resource.Collection{Kind: resource.Nodes}), true
 		} else if b.collection.Kind == resource.Custom {
 			return m.openResource(resource.Collection{Kind: resource.Definitions}), true
 		} else {
@@ -230,6 +250,10 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return m.loadResource(true), true
 		}
 		return nil, true
+	case "p":
+		if b.inside && b.collection.Kind == resource.Nodes && b.details.State == kube.Responded && !b.loading {
+			return m.openResourceScope(resource.Collection{Kind: resource.Pods}, b.details.Object.Name), true
+		}
 	case "v":
 		custom := b.details.Object.Customs
 		if b.inside && b.custom < len(custom) && custom[b.custom].Allowed {
@@ -267,6 +291,9 @@ func (m *Model) resourceLines(width, height int) []string {
 		return lines[start:min(len(lines), start+height)]
 	}
 	out := []string{m.focusTitle(strings.ToUpper(safe(b.collection.Label())))}
+	if b.scope.Node != "" {
+		out = append(out, "Scheduled on  "+safe(b.scope.Node))
+	}
 	if b.message != "" {
 		out = append(out, safe(b.message))
 	}
@@ -319,19 +346,54 @@ func (m *Model) objectLines(width int) []string {
 		out = append(out, string(b.details.State))
 	default:
 		o := b.details.Object
-		out = append(out, "Namespace  "+safe(o.Namespace), "Status     "+m.conditionStyle(o.Condition, safe(o.Status)))
-		if !o.Created.IsZero() {
-			out = append(out, "Age        "+age(m.now(), o.Created))
+		out = append(out, m.section("Identity"))
+		d, _ := b.collection.Definition()
+		if d.Namespaced {
+			out = append(out, "Namespace  "+safe(o.Namespace))
 		}
-		for _, f := range o.Fields {
-			out = append(out, safe(f.Label)+"  "+safe(f.Value))
+		if !o.Created.IsZero() {
+			out = append(out, "Created    "+o.Created.UTC().Format(time.RFC3339)+"  ·  "+age(m.now(), o.Created)+" ago")
+		}
+		if o.Status != "" {
+			out = append(out, "Status     "+m.conditionStyle(o.Condition, safe(o.Status)))
+		}
+		if n := o.NodeInfo; n != nil {
+			out = append(out, "Roles      "+safe(fieldValue(n.Roles)), "Kubelet    "+safe(fieldValue(n.Version)))
 		}
 		out = append(out, m.metricDetails(width)...)
-		if len(o.Containers) > 0 {
-			out = append(out, "", "CONTAINERS")
+		if o.NodeInfo != nil {
+			out = append(out, m.nodeCapacity(o)...)
 		}
-		for _, c := range o.Containers {
-			out = append(out, fmt.Sprintf("%s · %s · %s · ready %t · restarts %d", safe(c.Name), c.Role, c.State, c.Ready, c.Restarts))
+		if len(o.Checks) > 0 || b.collection.Kind == resource.Services {
+			out = append(out, m.section("Health and conditions"))
+			for _, c := range o.Checks {
+				line := safe(c.Type) + "  " + safe(c.Status)
+				if c.Reason != "" {
+					line += "  ·  " + safe(c.Reason)
+				}
+				out = append(out, line)
+			}
+			if b.collection.Kind == resource.Services {
+				line := "Ready endpoints  " + endpointsText(o.Endpoints)
+				if o.Endpoints.State != "" && !o.Endpoints.Available {
+					line += "  ·  " + safe(o.Endpoints.State)
+				}
+				out = append(out, line)
+			}
+		}
+		if len(o.Fields) > 0 {
+			out = append(out, m.section("Resource information"))
+			for _, f := range o.Fields {
+				if f.Value != "" {
+					out = append(out, safe(f.Label)+"  "+safe(f.Value))
+				}
+			}
+		}
+		if len(o.Containers) > 0 {
+			out = append(out, m.section("Containers"))
+			for _, c := range o.Containers {
+				out = append(out, fmt.Sprintf("%s · %s · %s · ready %t · restarts %d", safe(c.Name), safe(c.Role), safe(c.State), c.Ready, c.Restarts))
+			}
 		}
 		for i, custom := range o.Customs {
 			access := "blocked by resource allowlist"
@@ -348,22 +410,87 @@ func (m *Model) objectLines(width int) []string {
 	return strings.Split(ansi.Hardwrap(strings.Join(out, "\n"), max(1, width), true), "\n")
 }
 
+func (m *Model) nodeCapacity(o resource.Object) []string {
+	n := o.NodeInfo
+	w := n.Workloads
+	out := []string{m.section("Requests, limits and capacity"),
+		"CPU  " + metrics.Quantity(n.Capacity.CPU, metrics.Unset).Cores() + " cores capacity  ·  " +
+			metrics.Quantity(o.Allocatable.CPU, metrics.Unset).Cores() + " allocatable",
+		"MEM  " + metrics.Quantity(n.Capacity.Memory, metrics.Unset).GiB() + " capacity  ·  " +
+			metrics.Quantity(o.Allocatable.Memory, metrics.Unset).GiB() + " allocatable"}
+	if w.Available || w.Partial {
+		out = append(out, fmt.Sprintf("Scheduled pods  %d / %s allocatable%s", w.Pods, fieldValue(n.AllocatablePods), incompleteMark(w.ReadCoverage)),
+			"CPU requests "+workloadCell(w, query.NodeCPUReq)+" cores  ·  limits "+workloadCell(w, query.NodeCPULim)+" cores",
+			"MEM requests "+workloadCell(w, query.NodeMemReq)+"  ·  limits "+workloadCell(w, query.NodeMemLim))
+	} else {
+		out = append(out, "Scheduled pods and budgets  N/A  ·  "+safe(w.State),
+			"Allocatable pods  "+fieldValue(n.AllocatablePods))
+	}
+	if n.PodCapacity != "" {
+		out = append(out, "Pod capacity  "+safe(n.PodCapacity))
+	}
+	if w.Partial {
+		out = append(out, "* Incomplete workload inventory")
+	}
+	if len(n.Extended) != 0 {
+		out = append(out, m.section("Extended resources"))
+		for _, e := range n.Extended {
+			out = append(out, safe(e.Name)+"  "+fieldValue(e.Allocatable)+" allocatable  ·  "+fieldValue(e.Capacity)+" capacity")
+		}
+	}
+	return out
+}
+
+func (m *Model) resourceActions() []string {
+	b := m.browser
+	if b.inside {
+		var actions []string
+		o := b.details.Object
+		switch {
+		case b.loading:
+		case len(o.Containers) != 0:
+			actions = append(actions, "[ ] Container")
+		case len(o.Customs) != 0:
+			actions = append(actions, "[ ] Version")
+			if b.custom < len(o.Customs) && o.Customs[b.custom].Allowed {
+				actions = append(actions, "v Browse instances")
+			}
+		case b.collection.Kind == resource.Nodes && b.details.State == kube.Responded:
+			actions = append(actions, "p Pods on node")
+		}
+		return append(actions, "↑ ↓ Scroll", "r Refresh")
+	}
+	actions := []string{"Enter Details", "/ Filter", "s Sort"}
+	if len(m.quickChoices()) != 0 {
+		actions = append(actions, "p Quick")
+	}
+	switch b.collection.Kind {
+	case resource.Pods:
+		actions = append(actions, "m Metrics preset")
+	case resource.Nodes:
+		actions = append(actions, "m Workload preset")
+	}
+	return append(actions, "w Columns", "← → Scroll columns", "[ ] Resources")
+}
+
 func (m *Model) resourceFooter() string {
 	b := m.browser
+	if m.monitor.Session(m.activeID()) == nil {
+		return "Enter Target   c Contexts   : Go   ? Help   Esc Back"
+	}
 	if b.filter.Focused() {
 		return "Enter Apply filter   Esc Clear"
 	}
-	if b.menu != noMenu {
+	switch b.menu {
+	case sortMenu:
 		return "↑ ↓ Select   Enter Apply   d Direction   Esc Back"
+	case quickMenu:
+		return "↑ ↓ Select   Enter Apply   Esc Back"
+	case columnsMenu:
+		return "↑ ↓ Select   Enter Toggle   Esc Back"
 	}
 	if b.inside {
-		if len(b.details.Object.Customs) > 0 {
-			return "[ ] Version   v Browse instances   r Retry   Esc Back"
-		}
-		return "[ ] Container   ↑ ↓ Scroll   f Full   ? Help   r Retry   Esc Back"
+		return strings.Join(append(m.resourceActions(), "f Full", "? Help", "Esc Back"), "   ")
 	}
-	if m.width < 90 {
-		return "n NS  : Go  ? Help  f Full  / Filter  s Sort  p Quick  m Metrics"
-	}
-	return "n Namespace   : Go   ? Help   f Full   Enter Details   / Filter   s Sort   p Quick   m Metrics   w Columns"
+	return strings.Join(append([]string{"Tab Focus", "n NS", ": Go", "? Help", "f Full"}, m.resourceActions()...), "   ")
 }
