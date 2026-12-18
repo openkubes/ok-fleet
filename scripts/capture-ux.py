@@ -883,11 +883,15 @@ def capture_operations(args, home, api):
         terminal.wait("Filter  dispatched", "worker dispatched job")
         assert "worker received request" not in terminal.text()
         terminal.capture(args.output, "39-live-pod-logs", args.font)
-        terminal.send(b"/")
-        terminal.wait("Filter  dispatched")
-        terminal.send(b"\x1b")
-        terminal.send(b"v\r")
-        terminal.wait("Previous true", "prior container stopped")
+        terminal.send(b"/\x1b")
+        deadline = time.monotonic() + 6
+        while "Filter  dispatched" in terminal.text():
+            assert time.monotonic() < deadline, terminal.text()
+            terminal.receive(0.1)
+        terminal.send(b"v")
+        terminal.wait("Previous true", "Enter starts the log stream")
+        terminal.send(b"\r")
+        terminal.wait("prior container stopped")
         terminal.capture(args.output, "40-previous-pod-logs", args.font)
         terminal.send(b"\x1b")
         terminal.wait("Resource explorer")
@@ -951,12 +955,12 @@ def capture_native_forwards(args, home):
         terminal.send(b"\r")
         terminal.wait("Port forward manager", "ok-ai / ops / Services/demo", "ok-infra / ops / Pods/worker")
         deadline = time.monotonic() + 6
-        while terminal.text().count("·  Ready") < 2:
+        while terminal.text().count("Ready") < 2:
             assert time.monotonic() < deadline, terminal.text()
             terminal.receive(0.1)
         terminal.capture(args.output, "44-multicluster-forward-manager", args.font)
         terminal.send(b"x")
-        terminal.wait("·  Stopped", "·  Ready")
+        terminal.wait("Stopped", "Ready")
         terminal.capture(args.output, "45-stop-individual-forward", args.font)
     finally:
         terminal.close()

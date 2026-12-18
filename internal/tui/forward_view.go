@@ -208,12 +208,23 @@ func (m *Model) forwardManagerLines() []string {
 	if len(status) == 0 {
 		return []string{"No port forwards. Select a Pod or Service and open :forward."}
 	}
-	const head = "CLUSTER / NAMESPACE / TARGET     LOCAL → REMOTE             STATE / DURATION"
-	out := []string{m.muted(head)}
+	wide := m.width >= 110
+	const localWidth, remoteWidth, statusWidth = 28, 24, 11
+	targetWidth := m.width - localWidth - remoteWidth - statusWidth - 8
+	var out []string
+	if wide {
+		out = append(out, m.muted(cell("CLUSTER / NAMESPACE / TARGET", targetWidth)+
+			cell("LOCAL", localWidth)+cell("POD:PORT", remoteWidth)+cell("STATUS", statusWidth)+"DURATION"))
+	}
 	if m.operation.confirming {
 		out = append(out, "Press X again to stop all forwards.")
 	}
-	count := max(1, (m.panelHeight()-len(out))/3)
+	available := m.panelHeight() - len(out)
+	rowsPerTarget := 3
+	if wide {
+		rowsPerTarget = 2
+	}
+	count := max(1, available/rowsPerTarget)
 	selected := min(m.forwardSelected, len(status)-1)
 	start, end := selectedRange(selected, len(status), count)
 	for i := start; i < end; i++ {
@@ -222,20 +233,30 @@ func (m *Model) forwardManagerLines() []string {
 		if !f.Ended.IsZero() {
 			now = f.Ended
 		}
-		label := safe(f.Cluster) + " / " + safe(f.Resource.Namespace) + " / " + safe(string(f.Kind)) + "/" + safe(f.Resource.Name)
+		duration := max(0, now.Sub(f.Started)).Truncate(time.Second).String()
+		target := f.Cluster + " / " + f.Resource.Namespace + " / " + string(f.Kind) + "/" + f.Resource.Name
+		local, remote := localAccess(f), net.JoinHostPort(f.Pod.Name, strconv.Itoa(int(f.Remote)))
+		marker := "  "
 		if i == selected {
-			label = m.accent("› " + label)
-		} else {
-			label = "  " + label
+			marker = "› "
 		}
-		out = append(out, label,
-			fmt.Sprintf("  %s → %s:%d  ·  %s  ·  %s", localAccess(f), safe(f.Pod.Name), f.Remote, safe(f.State), max(0, now.Sub(f.Started)).Truncate(time.Second)))
+		if wide {
+			label := marker + cell(target, targetWidth-2)
+			if i == selected {
+				label = m.accent(label)
+			}
+			out = append(out, label+cell(local, localWidth)+cell(remote, remoteWidth)+cell(f.State, statusWidth)+duration)
+		} else {
+			label := marker + safe(target)
+			if i == selected {
+				label = m.accent(label)
+			}
+			out = append(out, label, fmt.Sprintf("  %s → %s  ·  %s  ·  %s", safe(local), safe(remote), safe(f.State), duration))
+		}
 		if f.Reason != "" {
 			out = append(out, "  "+safe(f.Reason))
 		} else if i == selected {
 			out = append(out, "  "+safe(f.Target.ID.Context)+"@"+safe(f.Target.ID.Source))
-		} else {
-			out = append(out, "")
 		}
 	}
 	return out
