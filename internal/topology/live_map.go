@@ -3,6 +3,7 @@ package topology
 import (
 	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
@@ -18,6 +19,7 @@ type metaJSON struct {
 	Namespace         string            `json:"namespace"`
 	DeletionTimestamp *string           `json:"deletionTimestamp"`
 	Labels            map[string]string `json:"labels"`
+	Annotations       map[string]string `json:"annotations"`
 	OwnerReferences   []struct {
 		Kind string `json:"kind"`
 		Name string `json:"name"`
@@ -37,6 +39,55 @@ type podRec struct {
 	phase                      Phase
 	ready, terminating         bool
 }
+
+type deploymentRec struct {
+	namespace, name, strategy                string
+	desired, updated, available, unavailable int
+}
+
+type replicaSetRec struct {
+	namespace, name, ownerDeploy string
+	revision, hash, image        string
+	desired                      int
+}
+
+type serviceRec struct {
+	namespace, name, svcType string
+	selector                 map[string]string
+}
+
+type endpointRec struct {
+	podUID string
+	ready  bool
+}
+
+type endpointSliceRec struct {
+	namespace, name, service string
+	endpoints                []endpointRec
+}
+
+// sliceKey identifies an EndpointSlice cache entry (slices group by service in
+// buildServices).
+func sliceKey(r endpointSliceRec) string {
+	n := r.name
+	if n == "" {
+		n = r.service
+	}
+	return nsName(r.namespace, n)
+}
+
+// caches holds a cluster's per-resource record maps (keyed by UID for pods, by
+// name for nodes, by namespace/name for the rest).
+type caches struct {
+	nodes          map[string]nodeRec
+	pods           map[string]podRec
+	deployments    map[string]deploymentRec
+	replicaSets    map[string]replicaSetRec
+	services       map[string]serviceRec
+	endpointSlices map[string]endpointSliceRec
+}
+
+func nsName(ns, name string) string { return ns + "/" + name }
 
 func decodeNode(raw []byte) (nodeRec, bool) {
 	var n struct {
@@ -97,7 +148,7 @@ func decodePod(raw []byte) (podRec, bool) {
 	}
 	uid := p.Metadata.UID
 	if uid == "" {
-		uid = p.Metadata.Namespace + "/" + p.Metadata.Name
+		uid = nsName(p.Metadata.Namespace, p.Metadata.Name)
 	}
 	rec := podRec{
 		uid: uid, name: p.Metadata.Name, namespace: p.Metadata.Namespace,
@@ -109,8 +160,6 @@ func decodePod(raw []byte) (podRec, bool) {
 		rec.ownerName = p.Metadata.OwnerReferences[0].Name
 	}
 	switch p.Status.Phase {
-	case "Pending":
-		rec.phase = PhasePending
 	case "Running":
 		rec.phase = PhaseRunning
 	case "Succeeded":
@@ -144,15 +193,128 @@ func decodePod(raw []byte) (podRec, bool) {
 	return rec, true
 }
 
-// buildClusterView composes a ClusterView from the per-resource record caches. It
-// never presents a budget- or RBAC-truncated view as complete: a Partial sync
-// state is carried through, and pending pods keep their scheduler reason.
-func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncState, note string, nodes map[string]nodeRec, pods map[string]podRec) ClusterView {
+func decodeDeployment(raw []byte) (deploymentRec, bool) {
+	var d struct {
+		Metadata metaJSON `json:"metadata"`
+		Spec     struct {
+			Replicas *int `json:"replicas"`
+			Strategy struct {
+				Type string `json:"type"`
+			} `json:"strategy"`
+		} `json:"spec"`
+		Status struct {
+			UpdatedReplicas     int `json:"updatedReplicas"`
+			AvailableReplicas   int `json:"availableReplicas"`
+			UnavailableReplicas int `json:"unavailableReplicas"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(raw, &d) != nil || d.Metadata.Name == "" {
+		return deploymentRec{}, false
+	}
+	desired := 1
+	if d.Spec.Replicas != nil {
+		desired = *d.Spec.Replicas
+	}
+	strategy := d.Spec.Strategy.Type
+	if strategy == "" {
+		strategy = "RollingUpdate"
+	}
+	return deploymentRec{
+		namespace: d.Metadata.Namespace, name: d.Metadata.Name, strategy: strategy,
+		desired: desired, updated: d.Status.UpdatedReplicas,
+		available: d.Status.AvailableReplicas, unavailable: d.Status.UnavailableReplicas,
+	}, true
+}
+
+func decodeReplicaSet(raw []byte) (replicaSetRec, bool) {
+	var r struct {
+		Metadata metaJSON `json:"metadata"`
+		Spec     struct {
+			Replicas *int `json:"replicas"`
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Image string `json:"image"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Metadata.Name == "" {
+		return replicaSetRec{}, false
+	}
+	rec := replicaSetRec{
+		namespace: r.Metadata.Namespace, name: r.Metadata.Name,
+		revision: r.Metadata.Annotations["deployment.kubernetes.io/revision"],
+		hash:     r.Metadata.Labels["pod-template-hash"],
+	}
+	if r.Spec.Replicas != nil {
+		rec.desired = *r.Spec.Replicas
+	}
+	for _, o := range r.Metadata.OwnerReferences {
+		if o.Kind == "Deployment" {
+			rec.ownerDeploy = o.Name
+		}
+	}
+	if len(r.Spec.Template.Spec.Containers) > 0 {
+		rec.image = r.Spec.Template.Spec.Containers[0].Image
+	}
+	return rec, true
+}
+
+func decodeService(raw []byte) (serviceRec, bool) {
+	var s struct {
+		Metadata metaJSON `json:"metadata"`
+		Spec     struct {
+			Selector map[string]string `json:"selector"`
+			Type     string            `json:"type"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(raw, &s) != nil || s.Metadata.Name == "" {
+		return serviceRec{}, false
+	}
+	return serviceRec{namespace: s.Metadata.Namespace, name: s.Metadata.Name, svcType: s.Spec.Type, selector: s.Spec.Selector}, true
+}
+
+func decodeEndpointSlice(raw []byte) (endpointSliceRec, bool) {
+	var e struct {
+		Metadata  metaJSON `json:"metadata"`
+		Endpoints []struct {
+			Conditions struct {
+				Ready *bool `json:"ready"`
+			} `json:"conditions"`
+			TargetRef *struct {
+				UID string `json:"uid"`
+			} `json:"targetRef"`
+		} `json:"endpoints"`
+	}
+	if json.Unmarshal(raw, &e) != nil {
+		return endpointSliceRec{}, false
+	}
+	svc := e.Metadata.Labels["kubernetes.io/service-name"]
+	if svc == "" {
+		return endpointSliceRec{}, false
+	}
+	rec := endpointSliceRec{namespace: e.Metadata.Namespace, name: e.Metadata.Name, service: svc}
+	for _, ep := range e.Endpoints {
+		if ep.TargetRef == nil || ep.TargetRef.UID == "" {
+			continue
+		}
+		rec.endpoints = append(rec.endpoints, endpointRec{podUID: ep.TargetRef.UID, ready: ep.Conditions.Ready != nil && *ep.Conditions.Ready})
+	}
+	return rec, true
+}
+
+// buildClusterView composes a ClusterView from the per-resource record caches.
+// `derive` gates conclusions (G6): when the backing observations are partial,
+// restricted or unsynced it is false, and the observed active backend is left
+// indeterminate rather than asserted.
+func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncState, note string, derive bool, c caches) ClusterView {
 	cv := ClusterView{ID: id, Name: name, Watch: watch, Sync: sync, Metrics: FeedAbsent, Note: note}
 
 	byNode := map[string][]Pod{}
 	var unsched []Pod
-	for _, p := range pods {
+	for _, p := range c.pods {
 		tp := Pod{
 			UID: p.uid, Name: p.name, Namespace: p.namespace,
 			OwnerKind: p.ownerKind, OwnerName: p.ownerName, Revision: p.revision,
@@ -171,10 +333,8 @@ func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncStat
 	}
 	sort.Slice(unsched, func(i, j int) bool { return unsched[i].UID < unsched[j].UID })
 
-	// Emit the union of observed nodes and nodes referenced by pods, so a pod on
-	// a not-yet-observed node is never silently dropped.
-	nameSet := make(map[string]bool, len(nodes)+len(byNode))
-	for n := range nodes {
+	nameSet := make(map[string]bool, len(c.nodes)+len(byNode))
+	for n := range c.nodes {
 		nameSet[n] = true
 	}
 	for n := range byNode {
@@ -187,11 +347,112 @@ func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncStat
 	sort.Strings(names)
 	for _, n := range names {
 		node := Node{Name: n, CPU: Meter{State: FeedAbsent}, Mem: Meter{State: FeedAbsent}, Pods: byNode[n]}
-		if rec, known := nodes[n]; known {
+		if rec, known := c.nodes[n]; known {
 			node.Roles, node.Ready, node.Cordoned = rec.roles, rec.ready, rec.cordoned
 		}
 		cv.Nodes = append(cv.Nodes, node)
 	}
 	cv.Unscheduled = unsched
+	cv.Workloads = buildWorkloads(c)
+	cv.Services = buildServices(c, derive)
 	return cv
+}
+
+func buildWorkloads(c caches) []Workload {
+	// group replicasets by owning deployment
+	rsByDeploy := map[string][]replicaSetRec{}
+	for _, rs := range c.replicaSets {
+		if rs.ownerDeploy != "" {
+			key := nsName(rs.namespace, rs.ownerDeploy)
+			rsByDeploy[key] = append(rsByDeploy[key], rs)
+		}
+	}
+	keys := make([]string, 0, len(c.deployments))
+	for k := range c.deployments {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []Workload
+	for _, k := range keys {
+		d := c.deployments[k]
+		revs := rsByDeploy[k]
+		sort.Slice(revs, func(i, j int) bool { return revNum(revs[i].revision) > revNum(revs[j].revision) })
+		w := Workload{Namespace: d.namespace, Name: d.name, Strategy: d.strategy, Desired: d.desired, Updated: d.updated, Available: d.available, Unavailable: d.unavailable}
+		for i, rs := range revs {
+			state := RevSuperseded
+			switch {
+			case rs.desired == 0:
+				state = RevScaledToZero
+			case i == 0 && d.updated < d.desired:
+				state = RevRollingOut
+			case i == 0:
+				state = RevActive
+			}
+			short := rs.revision
+			if short != "" {
+				short = "r" + short
+			}
+			w.Revisions = append(w.Revisions, Revision{Short: short, Hash: rs.hash, Image: rs.image, Desired: rs.desired, State: state})
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+func buildServices(c caches, derive bool) []Service {
+	slicesBySvc := map[string][]endpointSliceRec{}
+	for _, es := range c.endpointSlices {
+		key := nsName(es.namespace, es.service)
+		slicesBySvc[key] = append(slicesBySvc[key], es)
+	}
+	keys := make([]string, 0, len(c.services))
+	for k := range c.services {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []Service
+	for _, k := range keys {
+		s := c.services[k]
+		svc := Service{Namespace: s.namespace, Name: s.name, Selector: s.selector}
+		for _, es := range slicesBySvc[k] {
+			for _, ep := range es.endpoints {
+				svc.Endpoints = append(svc.Endpoints, Endpoint{PodUID: ep.podUID, Ready: ep.ready})
+			}
+		}
+		sort.Slice(svc.Endpoints, func(i, j int) bool { return svc.Endpoints[i].PodUID < svc.Endpoints[j].PodUID })
+		if derive {
+			svc.ActiveRev = activeRevision(svc.Endpoints, c.pods)
+		}
+		out = append(out, svc)
+	}
+	return out
+}
+
+// activeRevision returns the revision backing the ready endpoints, from observed
+// endpoint→pod→revision only, or "" when it is mixed or unknown (never guessed).
+func activeRevision(endpoints []Endpoint, pods map[string]podRec) string {
+	rev := ""
+	for _, e := range endpoints {
+		if !e.ready {
+			continue
+		}
+		p, ok := pods[e.PodUID]
+		if !ok || p.revision == "" {
+			continue
+		}
+		if rev == "" {
+			rev = p.revision
+		} else if rev != p.revision {
+			return "" // mixed backends → indeterminate
+		}
+	}
+	return rev
+}
+
+func revNum(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return -1
+	}
+	return n
 }

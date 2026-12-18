@@ -28,6 +28,15 @@ const (
 	coalesceEvery         = 1 * time.Second
 )
 
+// Collection definitions for resources not in resource.Builtins. The route
+// (group/version + plural) matches the kube watcher policy allowlist exactly.
+var (
+	defReplicaSets    = resource.Definition{GroupVersion: "apps/v1", Plural: "replicasets", ListKind: "ReplicaSetList", ItemKind: "ReplicaSet", Namespaced: true}
+	defEndpointSlices = resource.Definition{GroupVersion: "discovery.k8s.io/v1", Plural: "endpointslices", ListKind: "EndpointSliceList", ItemKind: "EndpointSlice", Namespaced: true}
+)
+
+var watchLabels = []string{"nodes", "pods", "deployments", "replicasets", "services", "endpointslices"}
+
 // Target is a cluster and its read-only credentials for live observation.
 type Target struct {
 	ID       fleet.ID
@@ -53,26 +62,58 @@ type clusterEngine struct {
 	target Target
 	client liveClient
 
-	mu    sync.Mutex
-	nodes map[string]nodeRec
-	pods  map[string]podRec
-	res   map[string]*resState
+	mu             sync.Mutex
+	nodes          map[string]nodeRec
+	pods           map[string]podRec
+	deployments    map[string]deploymentRec
+	replicaSets    map[string]replicaSetRec
+	services       map[string]serviceRec
+	endpointSlices map[string]endpointSliceRec
+	res            map[string]*resState
+	lastActiveRev  map[string]string
 }
 
 func newClusterEngine(t Target, c liveClient) *clusterEngine {
-	return &clusterEngine{
+	e := &clusterEngine{
 		target: t, client: c,
 		nodes: map[string]nodeRec{}, pods: map[string]podRec{},
-		res: map[string]*resState{"nodes": {health: WatchReconnecting}, "pods": {health: WatchReconnecting}},
+		deployments: map[string]deploymentRec{}, replicaSets: map[string]replicaSetRec{},
+		services: map[string]serviceRec{}, endpointSlices: map[string]endpointSliceRec{},
+		res: map[string]*resState{}, lastActiveRev: map[string]string{},
+	}
+	for _, l := range watchLabels {
+		e.res[l] = &resState{health: WatchReconnecting}
+	}
+	return e
+}
+
+func (e *clusterEngine) definition(label string) resource.Definition {
+	switch label {
+	case "nodes":
+		d, _ := resource.Nodes.Definition()
+		return d
+	case "pods":
+		d, _ := resource.Pods.Definition()
+		return d
+	case "deployments":
+		d, _ := resource.Deployments.Definition()
+		return d
+	case "services":
+		d, _ := resource.Services.Definition()
+		return d
+	case "replicasets":
+		return defReplicaSets
+	default: // endpointslices
+		return defEndpointSlices
 	}
 }
 
 func (e *clusterEngine) run(ctx context.Context, wg *sync.WaitGroup) {
-	nodes, _ := resource.Nodes.Definition()
-	pods, _ := resource.Pods.Definition()
-	wg.Add(2)
-	go func() { defer wg.Done(); e.loop(ctx, "nodes", nodes) }()
-	go func() { defer wg.Done(); e.loop(ctx, "pods", pods) }()
+	for _, label := range watchLabels {
+		label, d := label, e.definition(label)
+		wg.Add(1)
+		go func() { defer wg.Done(); e.loop(ctx, label, d) }()
+	}
 }
 
 // loop runs the bounded list→watch→relist cycle for one resource with isolated
@@ -132,31 +173,80 @@ func (e *clusterEngine) replace(label string, items []json.RawMessage) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	truncated := false
+	capped := func(n int) bool {
+		if n >= maxObjectsPerResource {
+			truncated = true
+			return true
+		}
+		return false
+	}
 	switch label {
 	case "nodes":
-		m := make(map[string]nodeRec, len(items))
+		m := make(map[string]nodeRec)
 		for _, raw := range items {
-			if len(m) >= maxObjectsPerResource {
-				truncated = true
+			if capped(len(m)) {
 				break
 			}
-			if rec, ok := decodeNode(raw); ok {
-				m[rec.name] = rec
+			if r, ok := decodeNode(raw); ok {
+				m[r.name] = r
 			}
 		}
 		e.nodes = m
 	case "pods":
-		m := make(map[string]podRec, len(items))
+		m := make(map[string]podRec)
 		for _, raw := range items {
-			if len(m) >= maxObjectsPerResource {
-				truncated = true
+			if capped(len(m)) {
 				break
 			}
-			if rec, ok := decodePod(raw); ok {
-				m[rec.uid] = rec
+			if r, ok := decodePod(raw); ok {
+				m[r.uid] = r
 			}
 		}
 		e.pods = m
+	case "deployments":
+		m := make(map[string]deploymentRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeDeployment(raw); ok {
+				m[nsName(r.namespace, r.name)] = r
+			}
+		}
+		e.deployments = m
+	case "replicasets":
+		m := make(map[string]replicaSetRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeReplicaSet(raw); ok {
+				m[nsName(r.namespace, r.name)] = r
+			}
+		}
+		e.replicaSets = m
+	case "services":
+		m := make(map[string]serviceRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeService(raw); ok {
+				m[nsName(r.namespace, r.name)] = r
+			}
+		}
+		e.services = m
+	case "endpointslices":
+		m := make(map[string]endpointSliceRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeEndpointSlice(raw); ok {
+				m[sliceKey(r)] = r
+			}
+		}
+		e.endpointSlices = m
 	}
 	return truncated
 }
@@ -166,29 +256,43 @@ func (e *clusterEngine) apply(label, ev string, raw json.RawMessage) {
 	defer e.mu.Unlock()
 	switch label {
 	case "nodes":
-		rec, ok := decodeNode(raw)
-		if !ok {
-			return
-		}
-		if ev == "DELETED" {
-			delete(e.nodes, rec.name)
-		} else if _, present := e.nodes[rec.name]; present || len(e.nodes) < maxObjectsPerResource {
-			e.nodes[rec.name] = rec
-		} else {
-			e.res["nodes"].partial = true
+		if r, ok := decodeNode(raw); ok {
+			applyMap(ev, e.nodes, r.name, r, func() { e.res["nodes"].partial = true })
 		}
 	case "pods":
-		rec, ok := decodePod(raw)
-		if !ok {
-			return
+		if r, ok := decodePod(raw); ok {
+			applyMap(ev, e.pods, r.uid, r, func() { e.res["pods"].partial = true })
 		}
-		if ev == "DELETED" {
-			delete(e.pods, rec.uid)
-		} else if _, present := e.pods[rec.uid]; present || len(e.pods) < maxObjectsPerResource {
-			e.pods[rec.uid] = rec
-		} else {
-			e.res["pods"].partial = true
+	case "deployments":
+		if r, ok := decodeDeployment(raw); ok {
+			applyMap(ev, e.deployments, nsName(r.namespace, r.name), r, func() { e.res["deployments"].partial = true })
 		}
+	case "replicasets":
+		if r, ok := decodeReplicaSet(raw); ok {
+			applyMap(ev, e.replicaSets, nsName(r.namespace, r.name), r, func() { e.res["replicasets"].partial = true })
+		}
+	case "services":
+		if r, ok := decodeService(raw); ok {
+			applyMap(ev, e.services, nsName(r.namespace, r.name), r, func() { e.res["services"].partial = true })
+		}
+	case "endpointslices":
+		if r, ok := decodeEndpointSlice(raw); ok {
+			applyMap(ev, e.endpointSlices, sliceKey(r), r, func() { e.res["endpointslices"].partial = true })
+		}
+	}
+}
+
+// applyMap applies ADDED/MODIFIED/DELETED to a typed cache map, respecting the
+// per-resource object budget (a new object beyond the cap is dropped + partial).
+func applyMap[V any](ev string, m map[string]V, key string, val V, onOverflow func()) {
+	if ev == "DELETED" {
+		delete(m, key)
+		return
+	}
+	if _, present := m[key]; present || len(m) < maxObjectsPerResource {
+		m[key] = val
+	} else {
+		onOverflow()
 	}
 }
 
@@ -199,7 +303,7 @@ func (e *clusterEngine) setState(label string, s resState) {
 }
 
 // view composes the cluster's current ClusterView, aggregating per-resource
-// health and sync. A partial or restricted facet yields a Partial sync state.
+// health/sync and gating derived conclusions (G6) on synced, unrestricted facets.
 func (e *clusterEngine) view() ClusterView {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -207,12 +311,18 @@ func (e *clusterEngine) view() ClusterView {
 	sync := SyncSynced
 	partial := false
 	note := ""
-	for _, label := range []string{"nodes", "pods"} {
-		r := e.res[label]
+	synced := map[string]bool{}
+	restricted := map[string]bool{}
+	partialL := map[string]bool{}
+	for _, l := range watchLabels {
+		r := e.res[l]
 		health = worseHealth(health, r.health)
 		if !r.synced {
 			sync = SyncSyncing
 		}
+		synced[l] = r.synced
+		restricted[l] = r.health == WatchRestricted
+		partialL[l] = r.partial
 		partial = partial || r.partial
 		if note == "" {
 			note = r.note
@@ -221,10 +331,31 @@ func (e *clusterEngine) view() ClusterView {
 	if partial && sync == SyncSynced {
 		sync = SyncPartial
 	}
-	return buildClusterView(e.target.ID, e.target.Name, health, sync, note, e.nodes, e.pods)
+	derive := synced["services"] && synced["endpointslices"] && synced["pods"] &&
+		!restricted["services"] && !restricted["endpointslices"] && !restricted["pods"] &&
+		!partialL["services"] && !partialL["endpointslices"] && !partialL["pods"]
+
+	c := caches{
+		nodes: e.nodes, pods: e.pods, deployments: e.deployments,
+		replicaSets: e.replicaSets, services: e.services, endpointSlices: e.endpointSlices,
+	}
+	cv := buildClusterView(e.target.ID, e.target.Name, health, sync, note, derive, c)
+
+	// Observed active-backend switch: remember the last derived active revision
+	// per service and surface PrevRev when it changes (G6-gated via derive).
+	for i := range cv.Services {
+		s := &cv.Services[i]
+		key := nsName(s.Namespace, s.Name)
+		if s.ActiveRev != "" {
+			if prev := e.lastActiveRev[key]; prev != "" && prev != s.ActiveRev {
+				s.PrevRev = prev
+			}
+			e.lastActiveRev[key] = s.ActiveRev
+		}
+	}
+	return cv
 }
 
-// worseHealth returns the more degraded of two watch-health states.
 func worseHealth(a, b WatchHealth) WatchHealth {
 	rank := map[WatchHealth]int{WatchLive: 0, WatchReconnecting: 1, WatchRestricted: 2, WatchDisconnected: 3}
 	if rank[b] > rank[a] {
@@ -239,7 +370,7 @@ func healthFor(st kube.State) WatchHealth {
 		return WatchRestricted
 	case kube.Unauthorized, kube.Offline, kube.TLSRejected, kube.Missing:
 		return WatchDisconnected
-	default: // TimedOut, Throttled, Unavailable, Unexpected, Redirect, …
+	default: // TimedOut, Throttled, Unavailable, Unexpected, Redirect, Cancelled, …
 		return WatchReconnecting
 	}
 }
