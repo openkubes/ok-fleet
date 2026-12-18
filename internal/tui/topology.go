@@ -40,15 +40,49 @@ func (m *Model) enterTopology() tea.Cmd {
 	return nil
 }
 
+// liveTargets builds read-only live-topology targets from the clusters the user
+// has already connected (monitored) in the fleet. It reuses each session's
+// existing read-only material; a cluster whose material cannot be rebuilt is
+// skipped. No endpoint is dialed here — the LiveSource dials when it lists.
+func (m *Model) liveTargets() []topology.Target {
+	if m.monitor == nil {
+		return nil
+	}
+	var out []topology.Target
+	for _, s := range m.monitor.Monitored() {
+		mat, err := s.Material()
+		if err != nil {
+			continue
+		}
+		e := s.Entry()
+		out = append(out, topology.Target{ID: e.ID, Name: e.DisplayName(), Material: mat})
+	}
+	return out
+}
+
+// launchLiveTopology opens live topology over the connected read-only clusters.
+// With none connected it shows a notice instead of contacting any cluster.
+func (m *Model) launchLiveTopology() tea.Cmd {
+	targets := m.liveTargets()
+	if len(targets) == 0 {
+		return m.enterLiveTopology(nil)
+	}
+	src, err := topology.NewLiveSource(targets)
+	if err != nil {
+		return m.enterLiveTopology(nil)
+	}
+	return m.enterLiveTopology(src)
+}
+
 // enterLiveTopology opens the topology screen on a live topology.Source. A nil
-// source marks the Gate-B gate: the screen shows that read-only live cluster
-// access is not enabled in this (Gate A) build — it never contacts a cluster.
+// source means no read-only cluster is connected yet: the screen shows a notice
+// and never contacts a cluster. Live observation stays strictly read-only.
 func (m *Model) enterLiveTopology(src topology.Source) tea.Cmd {
 	m.topo = &topologyState{isLive: true, live: src, playing: true}
 	if src != nil {
 		m.topo.snap = src.Snapshot()
 	} else {
-		m.topo.gatedNote = "Live topology requires Gate B approval — read-only live cluster access is not enabled in this build."
+		m.topo.gatedNote = "No connected clusters. Connect a read-only cluster in the fleet, then run :topology-live."
 	}
 	m.screen, m.scroll = topologyScreen, 0
 	return nil
@@ -146,7 +180,7 @@ func (m *Model) topologyLines() []string {
 		lines = []string{
 			m.focusTitle("LIVE TOPOLOGY"), "",
 			m.muted(m.topo.gatedNote),
-			m.muted("Gate A is offline-qualified; Gate B enables read-only live observation."),
+			m.muted("Live topology observes the clusters you've connected, read-only — no mutations."),
 		}
 	case m.topo.isLive:
 		if m.width < 64 {

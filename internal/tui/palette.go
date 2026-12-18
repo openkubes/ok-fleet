@@ -23,7 +23,7 @@ func (m *Model) commands() []command {
 		{key: "events", name: "Namespace events", run: func() tea.Cmd { return m.beginOperation(clusterEvents, false) }},
 		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
 		{key: "topology", name: "Live topology (fixtures)", run: m.enterTopology},
-		{key: "topology-live", name: "Live topology (Gate B — read-only live)", run: func() tea.Cmd { return m.enterLiveTopology(nil) }},
+		{key: "topology-live", name: "Live topology (read-only live clusters)", run: m.launchLiveTopology},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0
 			return nil

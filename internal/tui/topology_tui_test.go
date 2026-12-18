@@ -119,11 +119,31 @@ func TestTopologyLiveModeRendersFromSource(t *testing.T) {
 	}
 }
 
-func TestTopologyLiveGatedShowsGateBNotice(t *testing.T) {
+func TestTopologyLiveNoClustersShowsNotice(t *testing.T) {
 	m := &Model{width: 100, height: 28, dark: true}
 	m.enterLiveTopology(nil)
 	out := strings.Join(m.topologyLines(), "\n")
-	if !strings.Contains(out, "Gate B") {
-		t.Fatalf("gated live should mention Gate B\n%s", out)
+	if !strings.Contains(out, "Connect a read-only cluster") {
+		t.Fatalf("no-cluster live should prompt to connect a read-only cluster\n%s", out)
+	}
+	if !strings.Contains(out, "read-only") {
+		t.Fatalf("notice should state read-only\n%s", out)
+	}
+}
+
+// launchLiveTopology with nothing connected must not contact a cluster: it falls
+// back to the notice (live == nil) rather than constructing a LiveSource.
+func TestLaunchLiveTopologyNoTargetsFallsBack(t *testing.T) {
+	m := &Model{width: 100, height: 28, dark: true} // monitor == nil → no targets
+	m.launchLiveTopology()
+	if m.topo == nil || !m.topo.isLive {
+		t.Fatal("did not enter live mode")
+	}
+	if m.topo.live != nil {
+		t.Fatal("expected no LiveSource when no clusters are connected")
+	}
+	out := strings.Join(m.topologyLines(), "\n")
+	if !strings.Contains(out, "Connect a read-only cluster") {
+		t.Fatalf("expected connect-a-cluster notice\n%s", out)
 	}
 }
