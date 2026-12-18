@@ -52,7 +52,6 @@ type Result struct {
 type Client struct {
 	endpoint  url.URL
 	routes    routes
-	namespace string
 	custom    []resource.CustomKey
 	http      *http.Client
 	transport *http.Transport
@@ -77,7 +76,7 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	paths := routes{
 		version:     endpoint.Path + "/version",
 		nodes:       endpoint.Path + "/api/v1/nodes",
-		deployments: endpoint.Path + "/apis/apps/v1/namespaces/" + m.Namespace + "/deployments",
+		deployments: endpoint.Path + "/apis/apps/v1/deployments",
 	}
 	config := &rest.Config{
 		Host:        m.Server,
@@ -114,7 +113,7 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 		Timeout: Timeout,
 	}
 	return &Client{
-		endpoint: *endpoint, routes: paths, namespace: m.Namespace, custom: custom, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
+		endpoint: *endpoint, routes: paths, custom: custom, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
 	}, nil
 }
 

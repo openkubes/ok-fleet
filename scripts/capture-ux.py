@@ -192,6 +192,12 @@ def pod_metric(name, cpu, memory, sampled):
             "containers": [{"name": name, "usage": {"cpu": cpu, "memory": memory}}]}
 
 
+def deployment(namespace, name):
+    return {"metadata": {"uid": f"deployment-{namespace}-{name}", "name": name,
+                         "namespace": namespace, "generation": 2},
+            "spec": {"replicas": 2}, "status": {"observedGeneration": 2, "availableReplicas": 2}}
+
+
 class Version(BaseHTTPRequestHandler):
     def do_GET(self):
         target, _, route = self.path.lstrip("/").partition("/")
@@ -245,18 +251,29 @@ class Version(BaseHTTPRequestHandler):
                 return
             data = listing("Namespace", [{"metadata": {"uid": "ns-" + name, "name": name},
                                           "status": {"phase": "Active"}}
-                                         for name in ("ops", "kube-system", "analytics")])
-        elif route in ("apis/apps/v1/namespaces/ops/deployments?limit=250",
-                       "apis/apps/v1/namespaces/kube-system/deployments?limit=250"):
+                                         for name in (("empty-home", "cert-manager") if target == "scope"
+                                                      else ("ops", "kube-system", "analytics"))])
+        elif route == "api/v1/namespaces/empty-home/pods?limit=250":
+            data = listing("Pod", [])
+        elif route == "apis/apps/v1/deployments?limit=250":
             if target == "partial":
                 self.send_error(403)
                 return
+            ns = "cert-manager" if target == "scope" else "ops"
+            names = ("cert-manager", "cainjector", "webhook") if target == "scope" else ("worker",)
+            data = listing("Deployment", [deployment(ns, name) for name in names], "apps/v1")
+        elif route in ("apis/apps/v1/namespaces/ops/deployments?limit=250",
+                       "apis/apps/v1/namespaces/kube-system/deployments?limit=250",
+                       "apis/apps/v1/namespaces/empty-home/deployments?limit=250",
+                       "apis/apps/v1/namespaces/cert-manager/deployments?limit=250"):
             ns = route.split("/")[4]
-            data = listing("Deployment", [
-                {"metadata": {"uid": "deployment-" + ns, "name": "worker" if ns == "ops" else "coredns",
-                              "namespace": ns, "generation": 2},
-                 "spec": {"replicas": 2}, "status": {"observedGeneration": 2, "availableReplicas": 2}}
-            ], "apps/v1")
+            names = {
+                "ops": ("worker",),
+                "kube-system": ("coredns",),
+                "empty-home": (),
+                "cert-manager": ("cert-manager", "cainjector", "webhook"),
+            }[ns]
+            data = listing("Deployment", [deployment(ns, name) for name in names], "apps/v1")
         elif route == "api/v1/namespaces/ops/pods?limit=250":
             data = listing("Pod", ops_pods)
         elif route == "api/v1/namespaces/kube-system/pods?limit=250":
@@ -347,7 +364,7 @@ class Version(BaseHTTPRequestHandler):
         pass
 
 
-def source(home, filename, endpoint, credential, context, cluster=None):
+def source(home, filename, endpoint, credential, context, cluster=None, namespace="ops"):
     file = home / filename
     cluster = cluster or filename.removesuffix(".yaml")
     file.write_text(f"""apiVersion: v1
@@ -363,7 +380,7 @@ users:
 {credential}
 contexts:
 - name: {context}
-  context: {{cluster: {cluster}, user: viewer, namespace: ops}}
+  context: {{cluster: {cluster}, user: viewer, namespace: {namespace}}}
 current-context: {context}
 """, encoding="utf-8")
     file.chmod(0o600)
@@ -386,6 +403,8 @@ def capture(args, home, api):
     restricted = source(home, "restricted.yaml", origin + "/restricted", "    token: fixture-restricted", "restricted-context")
     partial = source(home, "partial.yaml", origin + "/partial", "    token: fixture-partial", "partial-context")
     offline = source(home, "offline.yaml", origin + "/offline", "    token: fixture-offline", "offline-context")
+    scoped = source(home, "scope.yaml", origin + "/scope", "    token: fixture-scope", "scope-context",
+                    namespace="empty-home")
     before = inventory(home)
     esc, down, up = b"\x1b", b"\x1b[B", b"\x1b[A"
     terminal = Terminal(args.binary, [], home, 152, 40, kubeconfigs=(lab, degraded))
@@ -560,7 +579,7 @@ def capture(args, home, api):
     source_checks["sidebar-and-fullscreen"] = list(api.requests)
 
     for target, path, reason in [
-        ("partial", partial, "Deployments Forbidden"),
+        ("partial", partial, "Deployments forbidden"),
         ("offline", offline, "HTTPS endpoint could not be reached"),
     ]:
         api.requests.clear()
@@ -581,6 +600,48 @@ def capture(args, home, api):
         finally:
             terminal.close()
         source_checks[target] = list(api.requests)
+
+    api.requests.clear()
+    terminal = Terminal(args.binary, ["--kubeconfig", str(scoped)], home, 128, 40)
+    try:
+        terminal.wait("Resource explorer", "ns empty-home", "Empty")
+        go(terminal, "deploy")
+        terminal.wait("Deployments", "ns empty-home", "Empty")
+        terminal.send(b"o")
+        terminal.wait("Fleet overview", "3/3", "Healthy", "Complete")
+        terminal.capture(args.output, "24-health-from-empty-namespace", args.font)
+        go(terminal, "deploy")
+        terminal.wait("Deployments", "ns empty-home", "Empty")
+        go(terminal, "ns")
+        terminal.wait("Namespace selector", "2 discovered", "cert-manager")
+        terminal.send(b"cert")
+        terminal.wait("Find  cert", "cert-manager")
+        terminal.send(b"\r")
+        terminal.wait("Resource explorer", "ns cert-manager", "cainjector", "webhook", "Available")
+        terminal.capture(args.output, "25-cert-manager-explorer", args.font)
+        terminal.send(b"o")
+        terminal.wait("Fleet overview", "3/3", "Healthy", "Complete")
+        terminal.send(b"r")
+        deadline = time.monotonic() + 6
+        while sum(path == "/scope/apis/apps/v1/deployments?limit=250" for _, path, _ in api.requests) < 2:
+            assert time.monotonic() < deadline, api.requests
+            terminal.receive(0.1)
+        terminal.wait("Fleet overview", "3/3", "Healthy", "Complete")
+        terminal.send(b"\r")
+        terminal.wait("Target health", "Cluster-wide", "Health      Healthy", "Coverage    Complete", "Deployments  ·  3/3 available")
+        deadline = time.monotonic() + 6
+        while "Refresh in progress" in terminal.text():
+            assert time.monotonic() < deadline, terminal.text()
+            terminal.receive(0.1)
+        terminal.capture(args.output, "26-health-after-namespace-switch", args.font)
+    finally:
+        terminal.close()
+
+    scope_requests = list(api.requests)
+    assert sum(path == "/scope/apis/apps/v1/deployments?limit=250" for _, path, _ in scope_requests) >= 2, scope_requests
+    assert any(path == "/scope/apis/apps/v1/namespaces/empty-home/deployments?limit=250" for _, path, _ in scope_requests)
+    assert any(path == "/scope/apis/apps/v1/namespaces/cert-manager/deployments?limit=250" for _, path, _ in scope_requests)
+    source_checks["namespace-independent-health"] = scope_requests
 
     assert inventory(home) == before, "the terminal session changed its fixture inputs"
     api.requests[:] = switch_requests+[request for requests in source_checks.values() for request in requests]

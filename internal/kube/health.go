@@ -2,12 +2,14 @@ package kube
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"time"
 
 	"github.com/openkubes/ok-fleet/internal/metrics"
 	"github.com/openkubes/ok-fleet/internal/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const (
@@ -22,12 +24,41 @@ const (
 type Evidence struct {
 	Read                      State
 	Total, Good, Bad, Unknown int
-	ScaledToZero              int
+	ScaledToZero, Stale       int
+	Pages                     int
 	Truncated                 bool
 }
 
 func (e Evidence) Complete() bool {
-	return e.Read == Responded && !e.Truncated && e.Unknown == 0
+	return e.Read == Responded && !e.Truncated && e.Unknown == 0 && e.Stale == 0
+}
+
+// Observed reports whether the API returned any valid collection page.
+func (e Evidence) Observed() bool { return e.Read == Responded || e.Pages > 0 }
+
+// Note describes read coverage. A successful empty collection is an observation.
+func (e Evidence) Note() string {
+	switch e.Read {
+	case "":
+		return "Not checked"
+	case Forbidden, Unauthorized, Unavailable, Missing:
+		return string(e.Read)
+	case Responded:
+	default:
+		return "Read failed · " + string(e.Read)
+	}
+	switch {
+	case e.Truncated:
+		return "Page limit reached"
+	case e.Stale != 0:
+		return fmt.Sprintf("%d stale generations", e.Stale)
+	case e.Unknown != 0:
+		return "Readiness unknown"
+	case e.Total == 0:
+		return "Empty"
+	default:
+		return ""
+	}
 }
 
 type Summary struct {
@@ -48,7 +79,9 @@ func (c *Client) summary(ctx context.Context, withMetrics bool) Summary {
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
 	out := Summary{Connection: c.Probe(ctx)}
-	if out.Connection.State != Responded {
+	// A non-resource RBAC denial on /version does not decide access to
+	// Nodes or Deployments. Let the server authorize those reads directly.
+	if out.Connection.State != Responded && out.Connection.State != Forbidden {
 		return out
 	}
 	var observed []node
@@ -58,8 +91,7 @@ func (c *Client) summary(ctx context.Context, withMetrics bool) Summary {
 		}
 		return nodeSignal(n)
 	})
-	out.Deployments = listEvidence(ctx, c, c.routes.deployments, "DeploymentList", "apps/v1",
-		func(d deployment) (string, signal) { return deploymentSignal(d, c.namespace) })
+	out.Deployments = listEvidence(ctx, c, c.routes.deployments, "DeploymentList", "apps/v1", deploymentSignal)
 	if !withMetrics {
 		return out
 	}
@@ -101,6 +133,7 @@ const (
 	good
 	bad
 	zero
+	stale
 )
 
 func listEvidence[T any](ctx context.Context, c *Client, route, kind, version string, classify func(T) (string, signal)) Evidence {
@@ -118,6 +151,7 @@ func listEvidence[T any](ctx context.Context, c *Client, route, kind, version st
 			out.Read = Unexpected
 			return out
 		}
+		out.Pages++
 		for _, item := range p.Items {
 			id, state := classify(item)
 			out.Total++
@@ -132,6 +166,8 @@ func listEvidence[T any](ctx context.Context, c *Client, route, kind, version st
 				out.Bad++
 			case zero:
 				out.ScaledToZero++
+			case stale:
+				out.Stale++
 			default:
 				out.Unknown++
 			}
@@ -199,20 +235,21 @@ type deployment struct {
 	} `json:"status"`
 }
 
-func deploymentSignal(d deployment, namespace string) (string, signal) {
+func deploymentSignal(d deployment) (string, signal) {
 	uid := d.Metadata.UID
 	desired := int32(1)
 	if d.Spec.Replicas != nil {
 		desired = *d.Spec.Replicas
 	}
 	switch {
-	case d.Metadata.Namespace != namespace || desired < 0:
+	case len(validation.IsDNS1123Label(d.Metadata.Namespace)) != 0 || desired < 0:
 		return uid, unknown
 	case desired == 0:
 		return uid, zero
-	case d.Metadata.Generation <= 0 || d.Status.ObservedGeneration < d.Metadata.Generation ||
-		d.Status.AvailableReplicas < 0:
+	case d.Metadata.Generation <= 0 || d.Status.ObservedGeneration <= 0 || d.Status.AvailableReplicas < 0:
 		return uid, unknown
+	case d.Status.ObservedGeneration < d.Metadata.Generation:
+		return uid, stale
 	case d.Status.AvailableReplicas < desired:
 		return uid, bad
 	default:

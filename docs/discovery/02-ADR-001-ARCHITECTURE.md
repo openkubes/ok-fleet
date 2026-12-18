@@ -63,6 +63,12 @@ Node workload budgets come from one bounded Pod list per node inventory and a no
 
 The [port-forwarding proposal](04-PORT-FORWARDING-PROPOSAL.md) describes a separate capability and approval gate. The Run 4 read policy continues to deny upgrades and port-forwarding subresources.
 
+### Cluster-wide Fleet Health
+
+The Fleet Health collector uses fixed guarded `GET /api/v1/nodes` and `GET /apis/apps/v1/deployments` lists for each context's origin and API prefix. Neither kubeconfig namespace nor explorer navigation supplies a health request parameter. Use bounded pagination and trust server-side RBAC for cluster-wide access. A denial on the all-namespaces list remains missing coverage even when individual namespaces can be browsed. A forbidden `/version` probe is shown separately and does not decide the authorization of resource requests. [Kubernetes API collection paths](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-uris) · [Kubernetes RBAC scopes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding)
+
+Readiness is Healthy with fresh complete coverage, an observed ready Node and no observed failures. Empty Deployments and scaled-to-zero Deployments are valid coverage. An empty Nodes list provides no readiness signal. A known failure can establish Degraded with partial observations. Read failures, incomplete pagination, unknown conditions, lagging Deployment generations and aged snapshots carry distinct evidence. Metrics availability affects utilization coverage independently.
+
 ### Initial load budget to qualify
 
 Use low-frequency bounded polling first. Start with four global network slots, one in-flight request per target, two requests per second with burst four per client, and a five-second request deadline. Keep active-view work ahead of background work. The first test envelope covers ten explicitly enabled reachable targets and one enabled failure case. Cache each target’s discovery capabilities and refresh on explicit retry or a bounded TTL. Propose a 30-second background summary interval with jitter and cap retry backoff at 60 seconds. Keep list pagination at 250 objects per page and make truncation/partial state explicit when a request or cache budget is exhausted. Measure latency and capacity in Run 1. Add a watch only if measured polling cost or freshness demonstrates the need.

@@ -70,11 +70,10 @@ func (m *Model) identity() (target, scope, view string) {
 	}
 	e := m.fleetRows[m.active]
 	target = safe(m.targetName(e))
-	scope = scopeLabel(m.selectedScope())
-	view = "Overview"
+	scope, view = "cluster-wide", "Overview"
 	switch {
 	case m.screen == namespaces:
-		view = "Namespaces"
+		scope, view = scopeLabel(m.selectedScope()), "Namespaces"
 	case m.browser != nil:
 		view = safe(m.browser.collection.Label())
 		scope = safe(m.resourceScopeLabel())
@@ -151,34 +150,39 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 			name = m.accent(name)
 		}
 		s, monitored := m.monitor.Status(e.ID)
-		status := m.unmonitoredStatus(e)
-		switch {
-		case monitored && s.Latest.Observed.IsZero():
-			status = connection(s)
-		case monitored && s.Latest.Summary.Connection.State != kube.Responded:
-			status = connection(s)
-		case monitored:
-			status = string(s.Latest.Health(now))
-		}
+		status, reason := m.unmonitoredStatus(e), "Discovered"
 		tone := resource.Neutral
 		if monitored {
-			switch s.Latest.Health(now) {
-			case app.Healthy:
-				tone = resource.Healthy
-			case app.Degraded:
-				tone = resource.Degraded
-			case app.Partial:
-				tone = resource.Pending
-			}
-			if !s.Latest.Observed.IsZero() && s.Latest.Summary.Connection.State != kube.Responded {
-				tone = resource.Failed
-			}
-		}
-		reason := "Discovered"
-		if monitored {
-			reason = "Monitored"
-			if i == m.active && !s.Latest.Observed.IsZero() {
-				reason = s.Latest.Reason(now)
+			snapshot := s.Latest
+			coverage := snapshot.Coverage(now)
+			if snapshot.Observed.IsZero() {
+				status, reason = connection(s), "Monitored"
+			} else {
+				health := snapshot.Health(now)
+				status, reason = string(health), string(coverage)
+				switch health {
+				case app.Healthy:
+					tone = resource.Healthy
+				case app.Degraded:
+					tone = resource.Degraded
+				default:
+					tone = resource.Pending
+				}
+				if coverage == app.CoverageUnchecked {
+					status, reason, tone = connection(s), snapshot.ConnectionReason(), resource.Failed
+				} else if i == m.active {
+					reason = snapshot.Reason(now)
+					label := status + " · " + string(coverage)
+					compact := status + "/" + string(coverage)
+					switch {
+					case ansi.StringWidth(label)+2 <= width:
+						status = label
+					case ansi.StringWidth(compact)+2 <= width:
+						status = compact
+					default:
+						reason = string(coverage) + " · " + reason
+					}
+				}
 			}
 		}
 		out = append(out, fit(prefix+name, width), "  "+m.conditionStyle(tone, safe(status)), m.muted(fit("  "+reason, width)))
@@ -192,7 +196,7 @@ func selectedRange(active, length, count int) (int, int) {
 }
 
 func (m *Model) overview(width, height int, now time.Time) []string {
-	head := m.focusTitle("FLEET HEALTH")
+	head := m.focusTitle("FLEET HEALTH · CLUSTER-WIDE")
 	out := []string{head}
 	var fleetMetrics metrics.NodeReport
 	fleetMetrics.Complete = true
@@ -200,7 +204,7 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 	var cpuStale, memStale bool
 	for _, e := range m.fleetRows {
 		if status, ok := m.monitor.Status(e.ID); ok {
-			if status.Latest.Summary.Connection.State == kube.Responded && status.Latest.Health(now) != app.Stale {
+			if status.Latest.Summary.Connection.State == kube.Responded && status.Latest.Fresh(now) {
 				connected++
 			}
 			report := status.Latest.Summary.Utilization.Current(now)
@@ -235,26 +239,28 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 		}
 	}
 	out = append(out, "")
-	wide := width >= 77
+	wide := width >= 91
 	count := max(1, height-len(out)-1)
 	if wide {
-		out = append(out, m.muted(cell("TARGET", width-68)+cell("CONNECTION", 19)+cell("HEALTH", 11)+
-			cell("NODES", 8)+cell("DEPLOYS", 8)+cell("CPU/A", 8)+cell("MEM/A", 8)+"AGE"))
+		out = append(out, m.muted(cell("TARGET", width-82)+cell("CONNECTION", 19)+cell("HEALTH", 11)+
+			cell("COVERAGE", 12)+cell("NODES", 8)+cell("DEPLOYS", 8)+cell("CPU/A", 8)+cell("MEM/A", 8)+"AGE"))
 	} else {
-		count = max(1, (height-len(out))/2)
+		count = max(1, (height-len(out))/3)
 	}
 	start, end := selectedRange(m.active, len(m.fleetRows), count)
 	for i := start; i < end; i++ {
 		e := m.fleetRows[i]
 		s, monitored := m.monitor.Status(e.ID)
 		name := safe(m.targetName(e))
-		conn, health, stamp := m.unmonitoredStatus(e), "—", "—"
+		conn, health, coverage, stamp := m.unmonitoredStatus(e), "—", "—", "—"
 		n, d, cpu, memory := "—", "—", "—", "—"
 		if monitored {
 			conn = connection(s)
 			if !s.Latest.Observed.IsZero() {
-				health, stamp = string(s.Latest.Health(now)), age(now, s.Latest.Observed)
-				if s.Latest.Health(now) != app.Stale {
+				health = string(s.Latest.Health(now))
+				coverage = string(s.Latest.Coverage(now))
+				stamp = age(now, s.Latest.Observed)
+				if s.Latest.Fresh(now) {
 					n, d = countEvidence(s.Latest.Summary.Nodes), countEvidence(s.Latest.Summary.Deployments)
 					u := s.Latest.Summary.Utilization.Current(now)
 					cpu, memory = u.CPU.Percent().Percent()+coverageMark(u), u.Memory.Percent().Percent()+coverageMark(u)
@@ -266,20 +272,28 @@ func (m *Model) overview(width, height int, now time.Time) []string {
 			marker = "› "
 		}
 		if wide {
-			out = append(out, marker+cell(name, width-70)+cell(conn, 19)+cell(health, 11)+cell(n, 8)+cell(d, 8)+cell(cpu, 8)+cell(memory, 8)+stamp)
+			out = append(out, marker+cell(name, width-84)+cell(conn, 19)+cell(health, 11)+cell(coverage, 12)+
+				cell(n, 8)+cell(d, 8)+cell(cpu, 8)+cell(memory, 8)+stamp)
 		} else {
 			out = append(out, marker+fit(name, max(1, width-14))+"  "+health,
-				m.muted("  "+conn+"  ·  "+stamp+"  ·  N "+n+"  D "+d+"  CPU "+cpu+"  MEM "+memory))
+				m.muted("  "+conn+"  ·  Coverage "+coverage),
+				m.muted("  "+stamp+"  ·  N "+n+"  D "+d+"  CPU "+cpu+"  MEM "+memory))
 		}
 	}
 	return out
 }
 
 func countEvidence(e kube.Evidence) string {
-	if e.Read == "" || e.Total == 0 && e.Read != kube.Responded {
+	if !e.Observed() {
 		return "—"
 	}
-	s := fmt.Sprintf("%d/%d", e.Good+e.ScaledToZero, e.Total)
+	if e.Complete() && e.Total == 0 {
+		return "Empty"
+	}
+	if e.Complete() && e.ScaledToZero != 0 && e.Total == e.ScaledToZero {
+		return "0 active"
+	}
+	s := fmt.Sprintf("%d/%d", e.Good, e.Total-e.ScaledToZero)
 	if !e.Complete() {
 		s += "*"
 	}
@@ -298,7 +312,7 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 		"Context  " + safe(e.ID.Context),
 		"Cluster  " + safe(e.Cluster),
 		"Source   " + safe(e.ID.Source),
-		"Scope    Nodes across cluster · Deployments in " + safe(e.Namespace),
+		"Scope    Cluster-wide · Nodes and all-namespaces Deployments",
 		"",
 	}
 	switch {
@@ -311,25 +325,31 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 	case !monitored:
 		out = append(out, "Not connected. Press Enter to connect.")
 	case s.Latest.Observed.IsZero():
-		out = append(out, "Connection  "+connection(s), "Health      Waiting for first check")
+		out = append(out, "Connection  "+connection(s), "Health      Waiting for first check", "Coverage    Not checked")
 	default:
 		last := s.Latest
 		health := last.Health(now)
+		coverage := last.Coverage(now)
+		probe := connection(s)
+		if version := last.Summary.Connection.Version; version != "" {
+			probe += "  ·  " + safe(version)
+		}
 		out = append(out,
-			"Connection  "+connection(s)+"  ·  "+safe(last.Summary.Connection.Version),
-			"Health      "+string(health)+"  ·  sampled "+age(now, last.Observed)+" ago",
+			"Connection  "+probe,
+			"Health      "+string(health),
+			"Coverage    "+string(coverage)+"  ·  sampled "+age(now, last.Observed)+" ago",
 			"Evidence    "+safe(last.Reason(now)))
+		if reason := last.ConnectionReason(); reason != "" {
+			out = append(out, "API probe   "+safe(reason))
+		}
 		if s.Checking {
 			out = append(out, "Refresh in progress")
 		}
-		if health == app.Stale || (health == app.Unknown || health == app.Partial) && !s.LastEvaluated.Observed.IsZero() {
-			if prior := s.LastEvaluated; !prior.Observed.IsZero() {
-				out = append(out, "Last known  "+string(prior.Health(prior.Observed))+"  ·  "+age(now, prior.Observed)+" ago")
-			}
+		if health == app.Unknown && !s.LastEvaluated.Observed.IsZero() && s.LastEvaluated.Observed != last.Observed {
+			prior := s.LastEvaluated
+			out = append(out, "Last known  "+string(prior.Health(prior.Observed))+"  ·  "+age(now, prior.Observed)+" ago")
 		}
-		if health == app.Stale {
-			out = append(out, "Readiness evidence is stale.")
-		} else {
+		if coverage != app.CoverageStale {
 			out = append(out, evidenceLine("Nodes", last.Summary.Nodes, "ready", "not ready"),
 				evidenceLine("Deployments", last.Summary.Deployments, "available", "below desired"))
 			u := last.Summary.Utilization.Current(now)
@@ -346,14 +366,12 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 }
 
 func evidenceLine(label string, e kube.Evidence, good, bad string) string {
-	if e.Read == "" {
-		return label + "  ·  No evidence"
-	}
-	if e.Total == 0 && e.Read == kube.Responded && !e.Truncated {
-		return label + "  ·  Empty"
-	}
-	if e.Total == 0 && e.Read != kube.Responded {
-		return label + "  ·  " + string(e.Read)
+	note := e.Note()
+	if !e.Observed() || e.Total == 0 {
+		if note == "" {
+			note = "Empty"
+		}
+		return label + "  ·  " + note
 	}
 	line := fmt.Sprintf("%s  ·  %d/%d %s", label, e.Good, e.Total, good)
 	if e.Bad > 0 {
@@ -362,13 +380,8 @@ func evidenceLine(label string, e kube.Evidence, good, bad string) string {
 	if e.ScaledToZero > 0 {
 		line += fmt.Sprintf("  ·  %d scaled to zero", e.ScaledToZero)
 	}
-	if e.Unknown > 0 {
-		line += fmt.Sprintf("  ·  %d unknown", e.Unknown)
-	}
-	if e.Truncated {
-		line += "  ·  Page limit reached"
-	} else if e.Read != kube.Responded {
-		line += "  ·  " + string(e.Read)
+	if note != "" {
+		line += "  ·  " + note
 	}
 	return line
 }

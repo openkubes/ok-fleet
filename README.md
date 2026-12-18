@@ -21,7 +21,7 @@ For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenS
 ```sh
 python3.12 -m venv /tmp/okf-ux-env
 /tmp/okf-ux-env/bin/python -m pip install -r scripts/ux-requirements.txt
-python3 scripts/bounded.py 150 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
+python3 scripts/bounded.py 170 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
   --binary bin/okf --output /tmp/okf-ux --font /System/Library/Fonts/Menlo.ttc
 ```
 
@@ -41,7 +41,9 @@ Press `c` to open the context explorer, `/` to filter and Enter to connect to th
 
 Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously opened targets stay in the fleet monitor until stopped from the palette, rescanned or closed. The dashboard counts discovered targets, connected targets with a recent successful API probe, and monitored targets with an active session. Target health explains incomplete readiness evidence, observed degradation and connection failures.
 
-For each connected target, the app polls its configured HTTPS origin and API prefix for `GET /version`, a paginated Node list and a paginated Deployment list in the context namespace. Each list uses a 250-object page limit and stops after four pages. API state, health, completeness and age are distinct. Node Ready conditions and Deployment available replicas drive health. Scaled-to-zero deployments count toward coverage and older observed generations are unknown. Refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
+Fleet Health reads cluster-scoped Nodes and Deployments across all namespaces. The explorer namespace applies only to resource browsing. The dashboard displays the `GET /version` probe, observed readiness and coverage separately. Deployment availability comes from the current observed generation. A successful empty Deployment list is complete, and ready Nodes with complete observations can still yield Healthy. Empty Nodes provide complete inventory with unknown operational health. A known not-ready Node or unavailable Deployment can show Degraded even when coverage is partial.
+
+The cluster-wide Deployment list needs cluster-wide RBAC. Scoped explorer views retain their own RBAC outcomes. Target health shows the observation scope and distinguishes empty lists, denied reads, API unavailability, failed reads, page limits and stale evidence. Each health list uses a 250-object page limit and stops after four pages. Health refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
 
 Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked. Native Kubernetes RBAC applies to every request, alongside the local read-only request policy.
 

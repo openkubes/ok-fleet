@@ -11,29 +11,43 @@ import (
 func TestFleetHealthCoverage(t *testing.T) {
 	now := time.Unix(1000, 0)
 	good := kube.Evidence{Read: kube.Responded, Total: 2, Good: 2}
+	empty := kube.Evidence{Read: kube.Responded, Pages: 1}
+	forbidden := kube.Evidence{Read: kube.Forbidden}
 	cases := []struct {
 		name       string
 		connection kube.State
 		nodes, dep kube.Evidence
 		age        time.Duration
-		want       Health
+		health     Health
+		coverage   Coverage
 	}{
-		{"complete", kube.Responded, good, good, 0, Healthy},
-		{"partial forbidden", kube.Responded, good, kube.Evidence{Read: kube.Forbidden}, 0, Partial},
-		{"known degradation", kube.Responded, kube.Evidence{Read: kube.Responded, Total: 1, Bad: 1}, kube.Evidence{Read: kube.Forbidden}, 0, Degraded},
-		{"empty", kube.Responded, kube.Evidence{Read: kube.Responded}, kube.Evidence{Read: kube.Responded}, 0, Unknown},
-		{"scaled zero", kube.Responded, good, kube.Evidence{Read: kube.Responded, Total: 1, ScaledToZero: 1}, 0, Healthy},
-		{"truncated", kube.Responded, good, kube.Evidence{Read: kube.Responded, Total: 1, Good: 1, Truncated: true}, 0, Partial},
-		{"unreachable", kube.Offline, kube.Evidence{}, kube.Evidence{}, 0, Unknown},
-		{"stale", kube.Responded, good, good, Freshness, Stale},
+		{"complete", kube.Responded, good, good, 0, Healthy, CoverageComplete},
+		{"forbidden probe, complete inventory", kube.Forbidden, good, good, 0, Healthy, CoverageComplete},
+		{"partial forbidden", kube.Responded, good, forbidden, 0, Unknown, CoveragePartial},
+		{"partial unavailable", kube.Responded, good, kube.Evidence{Read: kube.Unavailable}, 0, Unknown, CoveragePartial},
+		{"partial failed read", kube.Responded, good, kube.Evidence{Read: kube.Unexpected}, 0, Unknown, CoveragePartial},
+		{"both denied", kube.Responded, forbidden, forbidden, 0, Unknown, CoverageUnavailable},
+		{"known degradation", kube.Responded, kube.Evidence{Read: kube.Responded, Total: 1, Bad: 1}, forbidden, 0, Degraded, CoveragePartial},
+		{"empty deployments", kube.Responded, good, empty, 0, Healthy, CoverageComplete},
+		{"empty nodes", kube.Responded, empty, good, 0, Unknown, CoverageComplete},
+		{"both empty", kube.Responded, empty, empty, 0, Unknown, CoverageComplete},
+		{"scaled zero", kube.Responded, good, kube.Evidence{Read: kube.Responded, Total: 1, ScaledToZero: 1}, 0, Healthy, CoverageComplete},
+		{"truncated", kube.Responded, good, kube.Evidence{Read: kube.Responded, Total: 1, Good: 1, Truncated: true}, 0, Unknown, CoveragePartial},
+		{"older deployment generation", kube.Responded, good, kube.Evidence{Read: kube.Responded, Total: 1, Stale: 1}, 0, Unknown, CoveragePartial},
+		{"failed after observed page", kube.Responded, forbidden, kube.Evidence{Read: kube.Unexpected, Pages: 1}, 0, Unknown, CoveragePartial},
+		{"unreachable", kube.Offline, kube.Evidence{}, kube.Evidence{}, 0, Unknown, CoverageUnchecked},
+		{"stale", kube.Responded, good, good, Freshness, Unknown, CoverageStale},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := Snapshot{Observed: now.Add(-c.age), Summary: kube.Summary{
 				Connection: kube.Result{State: c.connection}, Nodes: c.nodes, Deployments: c.dep,
 			}}
-			if got := s.Health(now); got != c.want {
-				t.Fatalf("got %s, want %s", got, c.want)
+			if got := s.Health(now); got != c.health {
+				t.Fatalf("health = %s, want %s", got, c.health)
+			}
+			if got := s.Coverage(now); got != c.coverage {
+				t.Fatalf("coverage = %s, want %s", got, c.coverage)
 			}
 		})
 	}

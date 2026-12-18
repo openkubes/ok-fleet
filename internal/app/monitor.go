@@ -23,9 +23,17 @@ type Health string
 const (
 	Healthy  Health = "Healthy"
 	Degraded Health = "Degraded"
-	Partial  Health = "Partial"
 	Unknown  Health = "Unknown"
-	Stale    Health = "Stale"
+)
+
+type Coverage string
+
+const (
+	CoverageComplete    Coverage = "Complete"
+	CoveragePartial     Coverage = "Partial"
+	CoverageUnavailable Coverage = "Unavailable"
+	CoverageStale       Coverage = "Stale"
+	CoverageUnchecked   Coverage = "Not checked"
 )
 
 type Snapshot struct {
@@ -33,20 +41,36 @@ type Snapshot struct {
 	Summary  kube.Summary
 }
 
+func (s Snapshot) Fresh(now time.Time) bool {
+	return !s.Observed.IsZero() && now.Sub(s.Observed) < Freshness
+}
+
+func (s Snapshot) Coverage(now time.Time) Coverage {
+	n, d := s.Summary.Nodes, s.Summary.Deployments
+	switch {
+	case n.Read == "" && d.Read == "":
+		return CoverageUnchecked
+	case !s.Fresh(now):
+		return CoverageStale
+	case n.Complete() && d.Complete():
+		return CoverageComplete
+	case n.Observed() || d.Observed():
+		return CoveragePartial
+	default:
+		return CoverageUnavailable
+	}
+}
+
 func (s Snapshot) Health(now time.Time) Health {
-	if !s.Observed.IsZero() && now.Sub(s.Observed) >= Freshness {
-		return Stale
+	if !s.Fresh(now) {
+		return Unknown
 	}
 	n, d := s.Summary.Nodes, s.Summary.Deployments
 	switch {
-	case s.Summary.Connection.State != kube.Responded:
-		return Unknown
 	case n.Bad+d.Bad > 0:
 		return Degraded
-	case n.Complete() && d.Complete() && n.Total > 0 && d.Total > 0 && n.Good+d.Good > 0:
+	case n.Complete() && d.Complete() && n.Good > 0:
 		return Healthy
-	case n.Total+d.Total > 0:
-		return Partial
 	default:
 		return Unknown
 	}
@@ -217,8 +241,8 @@ func jitter(id fleet.ID) time.Duration {
 	return time.Duration(int(h.Sum32()%7)-3) * time.Second
 }
 
-// Reason summarizes the evidence behind the displayed state.
-func (s Snapshot) Reason(now time.Time) string {
+// ConnectionReason describes the version probe independently of readiness.
+func (s Snapshot) ConnectionReason() string {
 	switch s.Summary.Connection.State {
 	case kube.Offline:
 		return "HTTPS endpoint could not be reached"
@@ -231,35 +255,34 @@ func (s Snapshot) Reason(now time.Time) string {
 	case "":
 		return "Waiting for the first API check"
 	case kube.Responded:
+		return ""
 	default:
-		return string(s.Summary.Connection.State)
+		return "Version probe · " + string(s.Summary.Connection.State)
 	}
-	switch s.Health(now) {
-	case Stale:
-		return "Last readiness observation is stale"
-	case Degraded:
-		n, d := s.Summary.Nodes.Bad, s.Summary.Deployments.Bad
-		return fmt.Sprintf("%d nodes not ready · %d deployments below desired", n, d)
-	case Healthy:
-		return "Observed nodes and deployments are ready"
+}
+
+// Reason summarizes the current readiness observations.
+func (s Snapshot) Reason(now time.Time) string {
+	switch s.Coverage(now) {
+	case CoverageStale:
+		return "Readiness observations are stale"
+	case CoverageUnchecked:
+		return "Readiness checks not run"
 	}
 	var reasons []string
 	for _, check := range []struct {
-		name string
-		ev   kube.Evidence
-	}{{"Nodes", s.Summary.Nodes}, {"Deployments", s.Summary.Deployments}} {
-		switch {
-		case check.ev.Read == "":
-			reasons = append(reasons, check.name+" unchecked")
-		case check.ev.Read != kube.Responded:
-			reasons = append(reasons, check.name+" "+string(check.ev.Read))
-		case check.ev.Truncated:
-			reasons = append(reasons, check.name+" page limit reached")
-		case check.ev.Unknown != 0:
-			reasons = append(reasons, check.name+" readiness unknown")
-		case check.ev.Total == 0:
-			reasons = append(reasons, check.name+" empty")
+		name, failure string
+		ev            kube.Evidence
+	}{{"Nodes", "not ready", s.Summary.Nodes}, {"Deployments", "below desired", s.Summary.Deployments}} {
+		if check.ev.Bad != 0 {
+			reasons = append(reasons, fmt.Sprintf("%s %d %s", check.name, check.ev.Bad, check.failure))
 		}
+		if note := check.ev.Note(); note != "" {
+			reasons = append(reasons, check.name+" "+strings.ToLower(note))
+		}
+	}
+	if len(reasons) == 0 && s.Health(now) == Healthy {
+		return "Nodes ready · deployments available"
 	}
 	return strings.Join(reasons, " · ")
 }

@@ -21,7 +21,7 @@ func TestReadOnlyVersionEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	guard := readPolicy{origin: *u, routes: routes{version: u.Path, nodes: "/prefix/api/v1/nodes", deployments: "/prefix/apis/apps/v1/namespaces/ops/deployments"}, next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	guard := readPolicy{origin: *u, routes: routes{version: u.Path, nodes: "/prefix/api/v1/nodes", deployments: "/prefix/apis/apps/v1/deployments"}, next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 	})}
@@ -67,15 +67,15 @@ func TestReadOnlyVersionEnvelope(t *testing.T) {
 	}
 }
 
-func TestListQueryAndNamespaceAllowlist(t *testing.T) {
-	r := routes{version: "/p/version", nodes: "/p/api/v1/nodes", deployments: "/p/apis/apps/v1/namespaces/ops/deployments"}
+func TestHealthAllowsOnlyBoundedClusterLists(t *testing.T) {
+	r := routes{version: "/p/version", nodes: "/p/api/v1/nodes", deployments: "/p/apis/apps/v1/deployments"}
 	for _, q := range []string{"", "limit=251", "limit=250&limit=250", "limit=250&watch=true",
 		"limit=250&continue=", "continue=%0A&limit=250", "continue=x&fieldSelector=y&limit=250", "limit=250;watch=true"} {
-		if r.allows(r.nodes, q) {
+		if r.allows(r.nodes, q) || r.allows(r.deployments, q) {
 			t.Fatalf("allowed unexpected query %q", q)
 		}
 	}
-	for _, p := range []string{"/p/api/v1/nodes/fixture", "/p/apis/apps/v1/deployments",
+	for _, p := range []string{"/p/api/v1/nodes/fixture", "/p/apis/apps/v1/namespaces/ops/deployments",
 		"/p/apis/apps/v1/namespaces/default/deployments", "/p/api/v1/nodes/proxy"} {
 		if r.allows(p, "limit=250") {
 			t.Fatalf("allowed unexpected route %q", p)

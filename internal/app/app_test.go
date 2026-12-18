@@ -493,7 +493,7 @@ func TestOfflineEndpointAndCancelledSession(t *testing.T) {
 	}
 }
 
-func TestHealthReadsBoundedPagesAndSelectedNamespace(t *testing.T) {
+func TestHealthReadsBoundedPagesAcrossNamespaces(t *testing.T) {
 	var seen []string
 	var lock sync.Mutex
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -509,8 +509,8 @@ func TestHealthReadsBoundedPagesAndSelectedNamespace(t *testing.T) {
 			} else {
 				fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","items":[{"metadata":{"uid":"n2"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`)
 			}
-		case "/prefix/apis/apps/v1/namespaces/ops/deployments":
-			fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"uid":"d1","namespace":"ops","generation":2},"spec":{"replicas":0}},{"metadata":{"uid":"d2","namespace":"ops","generation":2},"spec":{"replicas":2},"status":{"observedGeneration":1,"availableReplicas":2}}]}`)
+		case "/prefix/apis/apps/v1/deployments":
+			fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[{"metadata":{"uid":"d1","namespace":"ops","generation":2},"spec":{"replicas":0}},{"metadata":{"uid":"d2","namespace":"cert-manager","generation":2},"spec":{"replicas":2},"status":{"observedGeneration":1,"availableReplicas":2}}]}`)
 		default:
 			w.WriteHeader(404)
 		}
@@ -524,12 +524,12 @@ func TestHealthReadsBoundedPagesAndSelectedNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !sum.Nodes.Complete() || sum.Nodes.Good != 1 || sum.Nodes.Bad != 1 ||
-		sum.Deployments.Unknown != 1 || sum.Deployments.ScaledToZero != 1 || sum.Deployments.Complete() {
+		sum.Deployments.Stale != 1 || sum.Deployments.ScaledToZero != 1 || sum.Deployments.Complete() {
 		t.Fatalf("unexpected evidence %+v", sum)
 	}
 	want := []string{"GET /prefix/version", "GET /prefix/api/v1/nodes?limit=250",
 		"GET /prefix/api/v1/nodes?continue=page%2B2%3D&limit=250",
-		"GET /prefix/apis/apps/v1/namespaces/ops/deployments?limit=250"}
+		"GET /prefix/apis/apps/v1/deployments?limit=250"}
 	lock.Lock()
 	defer lock.Unlock()
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
@@ -793,6 +793,67 @@ func TestMetricsAccessStatesAreIndependentOfInventory(t *testing.T) {
 			want := map[string]kube.State{"missing": kube.Missing, "forbidden": kube.Forbidden, "unavailable": kube.Unavailable, "partial": kube.Throttled}[name]
 			if out.PodMetrics.State != string(want) || out.PodMetrics.Partial != (name == "partial") {
 				t.Fatalf("wrong metrics state: %+v", out.PodMetrics)
+			}
+		})
+	}
+}
+
+func TestFleetHealthHonorsClusterDeploymentRBAC(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		probeCode, deployCode int
+		health                app.Health
+		coverage              app.Coverage
+	}{
+		{"probe forbidden but inventory allowed", 403, 200, app.Healthy, app.CoverageComplete},
+		{"deployment list forbidden", 200, 403, app.Unknown, app.CoveragePartial},
+		{"deployment API unavailable", 200, 503, app.Unknown, app.CoveragePartial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var scoped atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected method %s", r.Method)
+					w.WriteHeader(405)
+					return
+				}
+				switch r.URL.Path {
+				case "/version":
+					w.WriteHeader(tc.probeCode)
+					if tc.probeCode == 200 {
+						writeVersion(w)
+					}
+				case "/api/v1/nodes":
+					fmt.Fprint(w, `{"kind":"NodeList","apiVersion":"v1","items":[{"metadata":{"uid":"n1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`)
+				case "/apis/apps/v1/deployments":
+					w.WriteHeader(tc.deployCode)
+					if tc.deployCode == 200 {
+						fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[]}`)
+					}
+				case "/apis/apps/v1/namespaces/ops/deployments":
+					scoped.Add(1)
+					fmt.Fprint(w, `{"kind":"DeploymentList","apiVersion":"apps/v1","items":[]}`)
+				default:
+					t.Errorf("unexpected route %s", r.URL)
+					w.WriteHeader(404)
+				}
+			}))
+			t.Cleanup(server.Close)
+			path := withSource(t, t.TempDir(), "target.yaml", server.URL, serverCA(server), "    token: fixture")
+			c := discover(t, path)
+			session := openSession(t, c, c.Search("")[0])
+			sum, err := session.Summary(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			snapshot := app.Snapshot{Observed: now, Summary: sum}
+			if snapshot.Health(now) != tc.health || snapshot.Coverage(now) != tc.coverage || scoped.Load() != 0 {
+				t.Fatalf("unexpected health %s or coverage %s from %+v; scoped requests %d",
+					snapshot.Health(now), snapshot.Coverage(now), sum, scoped.Load())
+			}
+			if tc.probeCode == 403 && sum.Connection.State != kube.Forbidden {
+				t.Fatalf("version denial was hidden: %+v", sum.Connection)
 			}
 		})
 	}
