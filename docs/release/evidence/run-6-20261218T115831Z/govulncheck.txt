@@ -1,8 +1,0 @@
-govulncheck @v1.11.0 against pinned Go vuln DB snapshot (modified 2026-12-16T21:59:06Z)
-  module mode (cmd/fleet graph): No vulnerabilities found.
-  source mode (linux/amd64):     No vulnerabilities found.
-  binary mode (all 4 targets):   No vulnerabilities found.
-Embedded module set: 50 dependencies + main (matches Run 5 SBOM component count).
-Note: live vuln.go.dev is unreachable from this environment; the release
-pipeline (scripts/release/vulncheck.sh) re-runs against the LIVE DB on the
-builder at release time. The pinned-snapshot result here reproduces Run 5.

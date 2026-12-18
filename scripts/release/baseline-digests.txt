@@ -1,9 +1,0 @@
-# Frozen Run 5 application baseline — SHA-256 of the qualified release binaries,
-# built from app commit 0da273f38640d8e5f8cde4b9702ba36ca7209435 with the pinned
-# go1.27.5 toolchain and the reproducible flags. build.sh fails closed unless the
-# bytes it produces match these exactly, so a wrong app_sha, a dirty tree, or any
-# drift is caught at build time rather than shipped.
-d7ae74a6f1909ca444d8cccea0d38f30aceb8cd498bf1881238582298fd205c5  darwin-arm64
-f2d5249303d6e8d601d43f750217fe27d7dd2778f788f989f0cc884b5ddcfc5a  darwin-amd64
-c8550366c461cc7e17b9fcd7ef7cfa4f3338fb5dfc1c1acbeda2d8b57857417d  linux-arm64
-6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae  linux-amd64
