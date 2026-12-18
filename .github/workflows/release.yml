@@ -23,6 +23,10 @@ on:
       source_sha:
         description: "Approved source commit SHA to build"
         required: true
+      apple_signed:
+        description: "true ONLY after macOS Developer ID signing + notarization of the darwin binaries (re-run to finalize)"
+        required: false
+        default: "false"
 
 permissions:
   contents: read
@@ -81,10 +85,22 @@ jobs:
       id-token: write        # OIDC for keyless cosign + attestation
       attestations: write    # GitHub build-provenance attestation
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.inputs.source_sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
         with:
           name: okf-release-candidate
           path: candidate
+      # Sequence: any macOS Developer ID signing + notarization of the darwin
+      # binaries happens BEFORE this job (apple_signed=true with the signed darwin
+      # archives substituted into the candidate). The FINAL SHA256SUMS is then
+      # regenerated here and signed — so the signature never covers stale bytes.
+      # With apple_signed=false this signs the interim release (darwin ad-hoc),
+      # to be re-run once Apple membership is active.
+      - name: Finalize manifest over the (final) artifacts
+        run: sh scripts/release/checksums.sh candidate/release
       - name: Build-provenance attestation for archives + packages
         uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2
         with:
@@ -92,7 +108,7 @@ jobs:
             candidate/release/archives/*.tar.gz
             candidate/release/packages/*
       - uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
-      - name: Keyless cosign signature over SHA256SUMS
+      - name: Keyless cosign signature over the final SHA256SUMS
         env:
           COSIGN_YES: "true"
         run: |

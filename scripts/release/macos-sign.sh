@@ -5,7 +5,8 @@
 # bytes. Needs the owner's Apple credentials — this script creates no identity.
 #
 # Required environment (owner-provided):
-#   OKF_SIGN_IDENTITY   "Developer ID Application: Clouds Sky GmbH (TEAMID)"
+#   OKF_SIGN_IDENTITY   "Developer ID Application: Kubernauts GmbH (TEAMID)"
+#                       (the Apple Developer Program membership is Kubernauts GmbH)
 #   OKF_NOTARY_PROFILE  notarytool keychain profile name (from store-credentials)
 #
 # Usage: macos-sign.sh <release-dir> <version>

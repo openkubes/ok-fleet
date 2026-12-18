@@ -23,10 +23,10 @@ personal acceptance guide. Codex reviews this implementation before any release.
 | Provenance / checksums | `provenance.sh`, `checksums.sh` | **EXECUTED** — SHA256SUMS (last) over bin/archives/sbom |
 | Orchestration + evidence | `qualify.sh` → `run-manifest.json`, script SHAs, fail-closed | `sh -n` + python compile clean; evidence under `docs/release/evidence/` |
 | Standalone installer | `install.sh` (arch/WSL2 detect, **mandatory** cosign+SHA256 verify, rootless) | `sh -n` clean; rootless final-stage install exercised |
-| Homebrew | `packaging/homebrew/okf.rb` (macOS/Linux/WSL2) | `ruby -c` OK |
+| Homebrew | `okf.rb` + `formula.sh` generator + tap README (macOS/Linux/WSL2) | **generator EXECUTED** with the real reproduced digests; `ruby -c` OK |
 | DEB/RPM | `packaging/nfpm/nfpm.yaml`, `packages.sh` (amd64+arm64, prebuilt binary) | YAML valid; DEB install cycle executed (dpkg-deb equivalent); nfpm packages on the builder |
 | Install qualification | `install-qualify.sh` (tar/deb install→upgrade→uninstall) | **EXECUTED PASS (linux-amd64): tarball + rootless + deb install/upgrade/uninstall** |
-| Signing chain | keyless cosign over `SHA256SUMS` (CI OIDC) + provenance attestation; `macos-sign.sh`, `sign.sh` | wired; keyless, no infra; owner credentials only (`OWNER-ACTIONS.md`) |
+| Signing chain | keyless cosign over `SHA256SUMS` (CI OIDC, finalized after macOS) + provenance attestation; `macos-sign.sh`, `sign.sh`, `verify.sh` | wired; keyless, no infra; final manifest signed last; owner credentials only (`OWNER-ACTIONS.md`) |
 
 > **Executed this run** (`docs/release/evidence/run-6-<id>/`): a go1.27.5 toolchain
 > was built from source (golang/go @ go1.27.5, 1.24.7 bootstrap) and used to rebuild
