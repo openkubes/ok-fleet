@@ -15,28 +15,48 @@ import (
 // using lipgloss with the model's light/dark detection and a mono toggle.
 //
 // Colour is redundant: state is always carried by a glyph as well, so the mono
-// path (and any monochrome terminal) stays fully legible.
-
-const (
-	topoCardBox  = 24 // lipgloss content width (incl. padding)
-	topoTextArea = topoCardBox - 2
-	topoColTotal = topoCardBox + 2 // + border
-	topoGap      = 2
-)
+// path (and any monochrome terminal) stays fully legible. Every watch state is
+// tagged "sim" here because Run 7A plays fixtures — there is no real connectivity.
 
 type topoTheme struct {
 	dark, mono bool
 }
 
+// topoLayout holds the adaptive card geometry for the current terminal width.
+type topoLayout struct {
+	box, text, gap int // box = lipgloss content width; text = inner text (box-2 padding)
+}
+
+func (l topoLayout) colTotal() int { return l.box + 2 } // + border
+
 func (m *Model) topoTheme() topoTheme {
 	return topoTheme{dark: m.dark, mono: m.topo != nil && m.topo.mono}
+}
+
+// topoLayoutFor sizes cards to the terminal: ~3 columns on wide terminals, 2 on
+// medium, 1 on narrow, each card expanding to use the available width.
+func (m *Model) topoLayoutFor() topoLayout {
+	gap := 2
+	total := m.width/3 - gap
+	if total < 30 {
+		total = (m.width - gap) / 2
+	}
+	if total < 30 {
+		total = m.width
+	}
+	if total > 48 {
+		total = 48
+	}
+	if total < 24 {
+		total = 24
+	}
+	return topoLayout{box: total - 2, text: total - 4, gap: gap}
 }
 
 func (t topoTheme) pick(light, dark string) color.Color {
 	return lipgloss.LightDark(t.dark)(lipgloss.Color(light), lipgloss.Color(dark))
 }
 
-// style maps a semantic role to a lipgloss style, collapsing hues in mono mode.
 func (t topoTheme) style(role string) lipgloss.Style {
 	base := lipgloss.NewStyle()
 	if t.mono {
@@ -73,7 +93,6 @@ func (t topoTheme) style(role string) lipgloss.Style {
 	}
 }
 
-// glyphRole returns the state glyph and its colour role for a pod.
 func glyphRole(p topology.Pod) (string, string) {
 	switch {
 	case p.Terminating:
@@ -98,27 +117,36 @@ func clusterDisplayName(c topology.ClusterView) string {
 	return c.ID.Context
 }
 
+func (m *Model) borderColor(t topoTheme) color.Color { return t.pick("#94a3b8", "#334155") }
+
+func (m *Model) card(body string, border color.Color, L topoLayout) string {
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).BorderForeground(border).
+		Padding(0, 1).Width(L.box).Render(body)
+}
+
 // renderTopology is the rich entry point; topologyLines falls back to the plain
-// renderer on narrow terminals.
+// renderer on narrow terminals. Run 7A is fixtures only, so every state is sim.
 func (m *Model) renderTopology(sc topology.Scenario) []string {
 	t := m.topoTheme()
+	L := m.topoLayoutFor()
 	snap := m.topo.snap
 	out := m.topoBanner(sc.Name, t)
 	switch sc.Name {
 	case "blue-green", "rolling-update":
 		if len(snap.Clusters) > 0 {
-			out = append(out, m.renderRollout(snap.Clusters[0], t)...)
+			out = append(out, m.renderRollout(snap.Clusters[0], t, L)...)
 		}
 	case "node-drain":
 		if len(snap.Clusters) > 0 {
-			out = append(out, m.renderDrain(snap.Clusters[0], t)...)
+			out = append(out, m.renderDrain(snap.Clusters[0], t, L)...)
 		}
 	case "timeline":
 		if len(snap.Clusters) > 0 {
-			out = append(out, m.renderTimelineRich(snap.Clusters[0], t)...)
+			out = append(out, m.renderTimelineRich(snap.Clusters[0], t, L)...)
 		}
 	default:
-		out = append(out, m.renderFleet(snap, t)...)
+		out = append(out, m.renderFleet(snap, t, L)...)
 	}
 	return out
 }
@@ -136,37 +164,40 @@ func (m *Model) topoBanner(name string, t topoTheme) []string {
 	if t.mono {
 		mode = "mono"
 	}
-	info := t.style("muted").Render(fmt.Sprintf("  no live cluster  ·  %s  (%d/%d)  ·  %s  ·  %s  ·  observed %s",
+	info := t.style("muted").Render(fmt.Sprintf("  simulated — no live cluster  ·  %s  (%d/%d)  ·  %s  ·  %s  ·  observed %s",
 		name, m.topo.index+1, len(m.topo.scenarios), play, mode, m.topo.snap.Observed.Format("15:04:05")))
 	return []string{tag + info, ""}
 }
 
-// renderFleet lays cluster columns side by side, wrapping to terminal width.
-func (m *Model) renderFleet(snap topology.Snapshot, t topoTheme) []string {
+// ----- fleet -----
+
+func (m *Model) renderFleet(snap topology.Snapshot, t topoTheme, L topoLayout) []string {
 	cols := make([]string, 0, len(snap.Clusters))
 	for _, c := range snap.Clusters {
-		cols = append(cols, m.clusterColumn(c, t))
+		cols = append(cols, m.clusterColumn(c, t, L))
 	}
-	out := joinColumns(cols, m.width, topoGap)
+	out := joinColumns(cols, m.width, L.gap)
 	out = append(out, "", m.topoLegend(t))
 	return out
 }
 
-func (m *Model) clusterColumn(c topology.ClusterView, t topoTheme) string {
-	header := fit(t.style("accent").Render(clusterDisplayName(c))+"  "+m.watchBadge(c, t), topoColTotal)
+func (m *Model) clusterColumn(c topology.ClusterView, t topoTheme, L topoLayout) string {
+	if len(c.Nodes) == 0 {
+		return m.statusCard(c, t, L)
+	}
+	header := fit(t.style("accent").Render(clusterDisplayName(c))+"  "+m.watchBadge(c, t), L.colTotal())
 	blocks := []string{header}
 	for _, n := range c.Nodes {
-		blocks = append(blocks, m.nodeCard(n, t))
+		blocks = append(blocks, m.nodeCard(n, t, L, ""))
 	}
 	if len(c.Unscheduled) > 0 {
-		blocks = append(blocks, m.pendingCard(c.Unscheduled, t))
-	}
-	if c.Note != "" && len(c.Nodes) == 0 {
-		blocks = append(blocks, t.style("muted").Render(fit(c.Note, topoColTotal)))
+		blocks = append(blocks, m.pendingCard(c.Unscheduled, t, L))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, blocks...)
 }
 
+// watchBadge marks the state as simulated so a green "live" is never mistaken
+// for a real connection.
 func (m *Model) watchBadge(c topology.ClusterView, t topoTheme) string {
 	var role string
 	switch c.Watch {
@@ -179,7 +210,7 @@ func (m *Model) watchBadge(c topology.ClusterView, t topoTheme) string {
 	default:
 		role = "muted"
 	}
-	s := t.style(role).Render(strings.ToLower(string(c.Watch)))
+	s := t.style("muted").Render("sim·") + t.style(role).Render(strings.ToLower(string(c.Watch)))
 	switch c.Metrics {
 	case topology.FeedStale:
 		s += t.style("muted").Render(" · metrics stale")
@@ -189,7 +220,7 @@ func (m *Model) watchBadge(c topology.ClusterView, t topoTheme) string {
 	return s
 }
 
-func (m *Model) nodeCard(n topology.Node, t topoTheme) string {
+func (m *Model) nodeCard(n topology.Node, t topoTheme, L topoLayout, tag string) string {
 	status, role := "ready", "ready"
 	if !n.Ready {
 		status, role = "not ready", "failed"
@@ -197,37 +228,28 @@ func (m *Model) nodeCard(n topology.Node, t topoTheme) string {
 	if n.Cordoned {
 		status, role = "cordoned", "progressing"
 	}
-	title := t.style("accent").Render(fit(n.Name, 12)) + "  " + t.style(role).Render(status)
-	lines := []string{title, m.meterBar("cpu", n.CPU, t), m.meterBar("mem", n.Mem, t)}
-	lines = append(lines, m.tileLines(n.Pods, t)...)
-	body := strings.Join(lines, "\n")
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(t.pick("#94a3b8", "#334155")).
-		Padding(0, 1).Width(topoCardBox).
-		Render(body)
-}
-
-func (m *Model) pendingCard(pods []topology.Pod, t topoTheme) string {
-	lines := []string{t.style("progressing").Render("pending")}
-	for _, p := range pods {
-		reason := p.Reason
-		if reason == "" {
-			reason = "Unschedulable"
-		}
-		lines = append(lines, t.style("pending").Render("○ ")+t.style("muted").Render(fit(p.Name+" · "+reason, topoTextArea-2)))
+	title := t.style("accent").Render(fit(n.Name, 14)) + "  " + t.style(role).Render(status)
+	if tag != "" {
+		title += "  " + t.style("muted").Render(tag)
 	}
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(t.pick("#d6a44a", "#8a6a2a")).
-		Padding(0, 1).Width(topoCardBox).
-		Render(strings.Join(lines, "\n"))
+	lines := append([]string{title}, m.nodeMeterLines(n, t, L)...)
+	lines = append(lines, m.tileLines(n.Pods, t, L.text)...)
+	return m.card(strings.Join(lines, "\n"), m.borderColor(t), L)
 }
 
-func (m *Model) meterBar(label string, mt topology.Meter, t topoTheme) string {
-	cells := topoTextArea - 9
-	if cells < 5 {
-		cells = 5
+func (m *Model) nodeMeterLines(n topology.Node, t topoTheme, L topoLayout) []string {
+	if L.text >= 40 {
+		half := (L.text - 2) / 2
+		return []string{inlineMeter("cpu", n.CPU, t, half) + "  " + inlineMeter("mem", n.Mem, t, half)}
+	}
+	return []string{inlineMeter("cpu", n.CPU, t, L.text), inlineMeter("mem", n.Mem, t, L.text)}
+}
+
+// inlineMeter renders "label NN% [bar]" — the percentage inline, before the bar.
+func inlineMeter(label string, mt topology.Meter, t topoTheme, budget int) string {
+	cells := budget - 9
+	if cells < 3 {
+		cells = 3
 	}
 	pct := mt.Percent()
 	if pct < 0 {
@@ -242,11 +264,10 @@ func (m *Model) meterBar(label string, mt topology.Meter, t topoTheme) string {
 		filled = cells
 	}
 	bar := t.style("barUsed").Render(strings.Repeat("▓", filled)) + t.style("barEmpty").Render(strings.Repeat("░", cells-filled))
-	return t.style("muted").Render(label) + " " + bar + " " + t.style("muted").Render(fmt.Sprintf("%d%%", pct))
+	return t.style("muted").Render(label) + " " + t.style("accent").Render(fmt.Sprintf("%3d%%", pct)) + " " + bar
 }
 
-// tileLines wraps coloured pod tiles to the card's inner width.
-func (m *Model) tileLines(pods []topology.Pod, t topoTheme) []string {
+func (m *Model) tileLines(pods []topology.Pod, t topoTheme, width int) []string {
 	if len(pods) == 0 {
 		return []string{t.style("muted").Render("·")}
 	}
@@ -260,7 +281,7 @@ func (m *Model) tileLines(pods []topology.Pod, t topoTheme) []string {
 			label += p.Revision
 		}
 		w := lipgloss.Width(label)
-		if curw > 0 && curw+1+w > topoTextArea {
+		if curw > 0 && curw+1+w > width {
 			lines = append(lines, strings.Join(cur, " "))
 			cur, curw = nil, 0
 		}
@@ -276,6 +297,39 @@ func (m *Model) tileLines(pods []topology.Pod, t topoTheme) []string {
 	return lines
 }
 
+func (m *Model) pendingCard(pods []topology.Pod, t topoTheme, L topoLayout) string {
+	lines := []string{t.style("progressing").Render("pending / unscheduled")}
+	for _, p := range pods {
+		reason := p.Reason
+		if reason == "" {
+			reason = "Unschedulable"
+		}
+		lines = append(lines, t.style("pending").Render("○ ")+t.style("muted").Render(fit(p.Name+" · "+reason, L.text-2)))
+	}
+	return m.card(strings.Join(lines, "\n"), t.pick("#d6a44a", "#8a6a2a"), L)
+}
+
+// statusCard is a dedicated bordered card for a cluster with no observable nodes
+// (restricted or disconnected), showing the verbatim error wrapped to width.
+func (m *Model) statusCard(c topology.ClusterView, t topoTheme, L topoLayout) string {
+	role, border := "failed", t.pick("#d66a6a", "#7a2a2a")
+	if c.Watch == topology.WatchReconnecting {
+		role, border = "progressing", t.pick("#d6a44a", "#8a6a2a")
+	}
+	lines := []string{
+		t.style("accent").Render(fit(clusterDisplayName(c), 14)) + "  " + m.watchBadge(c, t),
+		t.style(role).Render(strings.ToLower(string(c.Watch))),
+	}
+	note := c.Note
+	if note == "" {
+		note = "no further detail"
+	}
+	for _, w := range wrapTo(note, L.text) {
+		lines = append(lines, t.style("muted").Render(w))
+	}
+	return m.card(strings.Join(lines, "\n"), border, L)
+}
+
 func (m *Model) topoLegend(t topoTheme) string {
 	return t.style("ready").Render("● ready") + "  " +
 		t.style("progressing").Render("◐ progressing") + "  " +
@@ -284,9 +338,9 @@ func (m *Model) topoLegend(t topoTheme) string {
 		t.style("terminating").Render("× terminating")
 }
 
-// renderRollout draws revision boxes side by side plus a Service panel whose
-// connector points at the observed active backend. No traffic share is inferred.
-func (m *Model) renderRollout(c topology.ClusterView, t topoTheme) []string {
+// ----- rollout (blue-green / rolling) -----
+
+func (m *Model) renderRollout(c topology.ClusterView, t topoTheme, L topoLayout) []string {
 	byRev := map[string][]topology.Pod{}
 	for _, n := range c.Nodes {
 		for _, p := range n.Pods {
@@ -295,12 +349,12 @@ func (m *Model) renderRollout(c topology.ClusterView, t topoTheme) []string {
 	}
 	var out []string
 	for _, w := range c.Workloads {
-		out = append(out, t.style("accent").Render(w.Namespace+"/"+w.Name)+t.style("muted").Render("  "+w.Strategy+fmt.Sprintf("  desired %d · updated %d · available %d", w.Desired, w.Updated, w.Available)))
+		out = append(out, t.style("accent").Render(w.Namespace+"/"+w.Name)+t.style("muted").Render(fmt.Sprintf("  %s  desired %d · updated %d · available %d", w.Strategy, w.Desired, w.Updated, w.Available)))
 		var cols []string
 		for i, r := range w.Revisions {
-			cols = append(cols, m.revisionBox(r, byRev[r.Short], revColor(i), t))
+			cols = append(cols, m.revisionBox(r, byRev[r.Short], revColor(i), t, L))
 		}
-		out = append(out, joinColumns(cols, m.width, topoGap)...)
+		out = append(out, joinColumns(cols, m.width, L.gap)...)
 		out = append(out, "")
 	}
 	for _, s := range c.Services {
@@ -309,7 +363,6 @@ func (m *Model) renderRollout(c topology.ClusterView, t topoTheme) []string {
 	return out
 }
 
-// revColor assigns the newest revision green and the previous blue.
 func revColor(index int) string {
 	if index == 0 {
 		return "revGreen"
@@ -317,47 +370,44 @@ func revColor(index int) string {
 	return "revBlue"
 }
 
-func (m *Model) revisionBox(r topology.Revision, pods []topology.Pod, revRole string, t topoTheme) string {
+func (m *Model) revisionBox(r topology.Revision, pods []topology.Pod, revRole string, t topoTheme, L topoLayout) string {
 	head := t.style(revRole).Render(r.Short) + t.style("muted").Render("  "+string(r.State))
-	lines := []string{head, t.style("muted").Render(fit(r.Image, topoTextArea)), t.style("muted").Render(fmt.Sprintf("desired %d", r.Desired))}
-	lines = append(lines, m.tileLines(pods, t)...)
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(t.pick("#94a3b8", "#334155")).
-		Padding(0, 1).Width(topoCardBox).
-		Render(strings.Join(lines, "\n"))
+	lines := []string{head, t.style("muted").Render(fit(r.Image, L.text)), t.style("muted").Render(fmt.Sprintf("desired %d", r.Desired))}
+	lines = append(lines, m.tileLines(pods, t, L.text)...)
+	return m.card(strings.Join(lines, "\n"), m.borderColor(t), L)
 }
 
+// serviceConnector draws a visual connector from the active revision down to the
+// Service. The active backend is derived only from the observed selector and
+// EndpointSlice membership; traffic share is never inferred.
 func (m *Model) serviceConnector(s topology.Service, c topology.ClusterView, t topoTheme) []string {
-	out := []string{
-		t.style("accent").Render("Service "+s.Namespace+"/"+s.Name) + t.style("muted").Render("   selector "+selectorText(s.Selector)),
-	}
-	// One connector line per revision, pointing at the active backend.
 	revs := revisionOrder(c)
+	var active, others string
 	for i, rev := range revs {
-		role := revColor(i)
-		active := rev == s.ActiveRev
-		count := 0
-		if active {
-			count = s.ReadyEndpoints()
+		if rev == s.ActiveRev {
+			active = t.style("active").Render(fmt.Sprintf("%s ●▶ %d endpoints  ACTIVE", rev, s.ReadyEndpoints()))
+		} else {
+			e := t.style(revColor(i)).Render(rev) + t.style("inactive").Render(" ✗ 0 endpoints")
+			if s.Switched() && rev == s.PrevRev {
+				e += t.style("muted").Render(" (was active)")
+			}
+			if others != "" {
+				others += "    "
+			}
+			others += e
 		}
-		arrow := t.style("inactive").Render(" ──✗ ")
-		tail := t.style("muted").Render(fmt.Sprintf("%d endpoints", count))
-		if active {
-			arrow = t.style("active").Render(" ──●▶ ")
-			tail = t.style("active").Render(fmt.Sprintf("%d endpoints  ACTIVE", count))
-		}
-		line := "  " + t.style(role).Render(fit(rev, 5)) + arrow + tail
-		if s.Switched() && rev == s.PrevRev {
-			line += t.style("muted").Render("  (was active)")
-		}
-		out = append(out, line)
 	}
-	out = append(out, t.style("muted").Render("  ⓘ traffic share not inferred — endpoint membership only"))
-	return out
+	return []string{
+		"  " + active + "          " + others,
+		"  " + t.style("active").Render("│"),
+		"  " + t.style("active").Render("└─▶ ") + t.style("accent").Render("Service "+s.Namespace+"/"+s.Name) +
+			t.style("muted").Render("   selector "+selectorText(s.Selector)),
+		"      " + t.style("muted").Render("active backend: ") + t.style("active").Render(s.ActiveRev) +
+			t.style("muted").Render("  (observed Service selector + EndpointSlice)"),
+		"      " + t.style("muted").Render("ⓘ traffic share not inferred — endpoint membership only"),
+	}
 }
 
-// revisionOrder returns the workload revisions newest-first (for connector rows).
 func revisionOrder(c topology.ClusterView) []string {
 	for _, w := range c.Workloads {
 		if len(w.Revisions) > 0 {
@@ -379,7 +429,6 @@ func selectorText(sel map[string]string) string {
 	for k := range sel {
 		keys = append(keys, k)
 	}
-	// deterministic
 	for i := 0; i < len(keys); i++ {
 		for j := i + 1; j < len(keys); j++ {
 			if keys[j] < keys[i] {
@@ -394,21 +443,43 @@ func selectorText(sel map[string]string) string {
 	return strings.Join(parts, " ")
 }
 
-// renderDrain pairs terminating pods on a cordoned node with their replacements
-// (same owner, new UID) elsewhere, with an explicit arrow — never a migration.
-func (m *Model) renderDrain(c topology.ClusterView, t topoTheme) []string {
-	var cordoned string
+// ----- node drain -----
+
+// renderDrain shows persistent source + destination node cards every frame
+// (including the initial one) and, while draining, a correlation panel pairing
+// each terminating pod with its new-UID replacement.
+func (m *Model) renderDrain(c topology.ClusterView, t topoTheme, L topoLayout) []string {
+	var cols []string
 	for _, n := range c.Nodes {
-		if n.Cordoned {
-			cordoned = n.Name
+		tag := ""
+		switch {
+		case n.Cordoned:
+			tag = "source"
+		case len(n.Pods) > 0:
+			tag = "destination"
+		}
+		cols = append(cols, m.nodeCard(n, t, L, tag))
+	}
+	out := joinColumns(cols, m.width, L.gap)
+	if len(c.Unscheduled) > 0 {
+		out = append(out, "")
+		for _, p := range c.Unscheduled {
+			reason := p.Reason
+			if reason == "" {
+				reason = "Unschedulable"
+			}
+			out = append(out, t.style("pending").Render("  ○ ")+t.style("accent").Render(p.Name)+t.style("muted").Render("  pending · "+reason))
 		}
 	}
-	out := []string{
-		t.style("accent").Render("NODE "+cordoned) + t.style("progressing").Render("  cordoned · draining") + t.style("muted").Render("  (observed, not initiated by ok2)"),
-		"",
-		t.style("muted").Render("  leaving " + cordoned + "              replacement (new pod UID)"),
+	if rows := m.drainCorrelation(c, t); len(rows) > 0 {
+		out = append(out, "", t.style("accent").Render("reschedule — observed UIDs (distinct, not migration)"))
+		out = append(out, rows...)
 	}
-	// replacements by owner: non-terminating pods on other nodes + unscheduled.
+	out = append(out, "", t.style("muted").Render("ⓘ distinct pod UIDs · ok2 never implies a live pod moved between nodes"))
+	return out
+}
+
+func (m *Model) drainCorrelation(c topology.ClusterView, t topoTheme) []string {
 	repl := map[string]topology.Pod{}
 	replNode := map[string]string{}
 	for _, n := range c.Nodes {
@@ -426,49 +497,38 @@ func (m *Model) renderDrain(c topology.ClusterView, t topoTheme) []string {
 		repl[p.OwnerName] = p
 		replNode[p.OwnerName] = ""
 	}
-	// leaving = terminating pods on the cordoned node.
-	seen := map[string]bool{}
+	var rows []string
 	for _, n := range c.Nodes {
 		if !n.Cordoned {
 			continue
 		}
 		for _, p := range n.Pods {
 			if p.Terminating {
-				seen[p.OwnerName] = true
-				out = append(out, m.drainRow(p, repl[p.OwnerName], replNode[p.OwnerName], t))
+				rows = append(rows, m.drainRow(p, repl[p.OwnerName], replNode[p.OwnerName], t))
 			}
 		}
 	}
-	// settled frame: replacements with no visible leaving pod.
-	for owner, r := range repl {
-		if !seen[owner] {
-			out = append(out, m.drainRow(topology.Pod{}, r, replNode[owner], t))
-		}
-	}
-	out = append(out, "", t.style("muted").Render("  ⓘ distinct pod UIDs · ok2 never implies a live pod moved between nodes"))
-	return out
+	return rows
 }
 
 func (m *Model) drainRow(leaving, repl topology.Pod, node string, t topoTheme) string {
-	left := t.style("muted").Render(fmt.Sprintf("  %-26s", "(rescheduled)"))
-	if leaving.UID != "" {
-		lg, lr := glyphRole(leaving)
-		left = "  " + t.style(lr).Render(lg+leaving.Revision) + " " + t.style("muted").Render(fit(leaving.Name, 20))
-		left = fit(left, 28)
-	}
+	lg, lr := glyphRole(leaving)
+	left := fit("  "+t.style(lr).Render(lg+leaving.Revision)+" "+t.style("muted").Render(leaving.Name), 30)
 	rg, rr := glyphRole(repl)
 	where := "on " + node
 	if node == "" {
 		where = "pending"
 	}
-	right := t.style(rr).Render(rg+repl.Revision) + " " + t.style("accent").Render(fit(repl.Name, 18)) + " " + t.style("muted").Render(where)
+	right := t.style(rr).Render(rg+repl.Revision) + " " + t.style("accent").Render(repl.Name) + " " + t.style("muted").Render(where)
 	return left + t.style("active").Render("  ──▶  ") + right
 }
 
-func (m *Model) renderTimelineRich(c topology.ClusterView, t topoTheme) []string {
+// ----- timeline -----
+
+func (m *Model) renderTimelineRich(c topology.ClusterView, t topoTheme, L topoLayout) []string {
 	out := []string{t.style("accent").Render("TIMELINE · "+clusterDisplayName(c)) + "  " + m.watchBadge(c, t), ""}
 	for _, n := range c.Nodes {
-		out = append(out, "  "+m.meterBar("cpu", n.CPU, t)+"   "+m.meterBar("mem", n.Mem, t))
+		out = append(out, "  "+strings.Join(m.nodeMeterLines(n, t, L), "   "))
 	}
 	out = append(out, "")
 	for _, e := range c.Events {
@@ -483,12 +543,40 @@ func (m *Model) renderTimelineRich(c topology.ClusterView, t topoTheme) []string
 		case topology.EventPending, topology.EventStale:
 			role = "progressing"
 		}
-		line := t.style("muted").Render("  "+e.At.Format("15:04:05")+"  ") +
-			t.style(role).Render(fmt.Sprintf("%-15s", e.Kind)) +
-			t.style("accent").Render(e.Ref) + t.style("muted").Render("  "+e.Note)
-		out = append(out, line)
+		out = append(out, t.style("muted").Render("  "+e.At.Format("15:04:05")+"  ")+
+			t.style(role).Render(fmt.Sprintf("%-15s", e.Kind))+
+			t.style("accent").Render(e.Ref)+t.style("muted").Render("  "+e.Note))
 	}
 	return out
+}
+
+// ----- helpers -----
+
+// wrapTo word-wraps s to width columns (byte length; fine for ASCII messages).
+func wrapTo(s string, width int) []string {
+	if width < 8 {
+		width = 8
+	}
+	var lines []string
+	cur := ""
+	for _, w := range strings.Fields(s) {
+		switch {
+		case cur == "":
+			cur = w
+		case len(cur)+1+len(w) > width:
+			lines = append(lines, cur)
+			cur = w
+		default:
+			cur += " " + w
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	return lines
 }
 
 // joinColumns packs multi-line blocks left to right within maxWidth, wrapping to
