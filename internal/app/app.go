@@ -152,6 +152,8 @@ func (c *Catalog) OpenSession(ctx context.Context, e fleet.Entry) (*Session, err
 	return &Session{entry: e, catalog: c, client: client, lifetime: lifetime, cancel: cancel}, nil
 }
 
+func (s *Session) Identity() fleet.ID { return s.entry.ID }
+
 func (s *Session) Close() {
 	s.cancel()
 	s.client.Close()

@@ -19,6 +19,8 @@ var resourceCommands = map[resource.Kind]string{
 
 func (m *Model) commands() []command {
 	cmds := []command{
+		{key: "pf", name: "Port forward manager", run: func() tea.Cmd { return m.beginOperation(forwardManager, false) }},
+		{key: "events", name: "Namespace events", run: func() tea.Cmd { return m.beginOperation(clusterEvents, false) }},
 		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0
@@ -47,6 +49,16 @@ func (m *Model) commands() []command {
 				return m.schedule()
 			}},
 		)
+	}
+	if collection, _, ok := m.selectedObject(); ok && m.monitor.Session(m.activeID()) != nil {
+		cmds = append(cmds, command{key: "describe", name: "Describe selected resource", run: func() tea.Cmd { return m.beginOperation(describeObject, true) }},
+			command{key: "events-resource", name: "Selected resource events", run: func() tea.Cmd { return m.beginOperation(clusterEvents, true) }})
+		if collection.Kind == resource.Pods {
+			cmds = append(cmds, command{key: "logs", name: "Selected Pod logs", run: func() tea.Cmd { return m.beginOperation(podLogs, true) }})
+		}
+		if collection.Kind == resource.Pods || collection.Kind == resource.Services {
+			cmds = append(cmds, command{key: "forward", name: "Review port forward", run: func() tea.Cmd { return m.beginOperation(forwardSetup, true) }})
+		}
 	}
 	query := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m.command.Value())), ":")
 	var matches []command

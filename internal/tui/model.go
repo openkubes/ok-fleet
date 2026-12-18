@@ -3,12 +3,14 @@ package tui
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/forwarding"
 	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
@@ -22,6 +24,7 @@ const (
 	palette
 	namespaces
 	configuration
+	operationScreen
 )
 
 type Model struct {
@@ -64,6 +67,11 @@ type Model struct {
 	noBranding        bool
 	namespaceByTarget map[fleet.ID]string
 	namespacePicker   *namespacePicker
+	operation         *operation
+	forwards          forwarding.Manager
+	forwardSelected   int
+	logWorkers        sync.WaitGroup
+	logTail           int
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -79,7 +87,7 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 	return &Model{
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
-		width: 100, height: 28, nearLimit: 90, utilWarning: 70, utilCritical: 90,
+		width: 100, height: 28, nearLimit: 90, logTail: 100, utilWarning: 70, utilCritical: 90,
 		notes: make(map[fleet.ID]error), opening: make(map[fleet.ID]openingTarget), namespaceByTarget: make(map[fleet.ID]string),
 	}
 }
@@ -102,7 +110,9 @@ type opened struct {
 	err      error
 }
 
-type tick struct{}
+type tick int64
+
+func (m *Model) SetLogTail(value int) { m.logTail = value }
 
 func (m *Model) SetNearLimit(value int64) { m.nearLimit = value }
 
@@ -119,7 +129,7 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func clockTick() tea.Cmd {
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tick{} })
+	return tea.Tick(time.Second, func(now time.Time) tea.Msg { return tick(now.Unix()) })
 }
 
 func (m *Model) discover() tea.Cmd {
@@ -133,7 +143,10 @@ func (m *Model) discover() tea.Cmd {
 func (m *Model) Close() {
 	m.discoverySeq++
 	m.stopOpening()
+	m.closeOperation()
+	m.forwards.Close()
 	m.monitor.Close()
+	m.logWorkers.Wait()
 	m.closeNamespacePicker()
 	m.leaveResources()
 }
@@ -235,6 +248,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyNamespaces(msg)
 	case resourceReply:
 		m.applyResource(msg)
+	case objectObservation:
+		m.observeObject(msg)
+	case eventObservation:
+		m.observeEvents(msg)
+	case logBatch:
+		return m, m.applyLog(msg)
+	case forwardOptionsReply:
+		m.applyForwardOptions(msg)
 	case app.PollResult:
 		if m.monitor.Apply(msg, m.now()) && msg.Err != nil {
 			m.notes[msg.Target()] = msg.Err
@@ -247,7 +268,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if b := m.browser; b != nil && !b.inside && !b.expire.IsZero() && !m.now().Before(b.expire) {
 			m.rebuildTable()
 		}
-		return m, tea.Batch(clockTick(), m.schedule())
+		var refresh tea.Cmd
+		if o := m.operation; o != nil && msg%5 == 0 && (o.kind == clusterEvents || o.kind == describeObject) {
+			refresh = o.loadEvents()
+		}
+		return m, tea.Batch(clockTick(), m.schedule(), refresh)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.PasteMsg:
@@ -275,6 +300,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.updateInput(msg)
 		}
 		return nil
+	}
+	if m.screen == operationScreen {
+		return m.operationKey(msg)
 	}
 	if m.screen == palette {
 		return m.paletteKey(msg)
@@ -347,6 +375,8 @@ func (m *Model) dashboardKey(key string) tea.Cmd {
 		m.full = !m.full
 	case "n":
 		return m.openNamespacePicker()
+	case "e":
+		return m.beginOperation(clusterEvents, false)
 	case "x":
 		return m.openResource(resource.Collection{Kind: resource.Pods})
 	case "c", "/":
@@ -437,6 +467,8 @@ func (m *Model) updateInput(msg tea.Msg) tea.Cmd {
 		}
 	case m.screen == namespaces:
 		return m.updateNamespaceInput(msg)
+	case m.screen == operationScreen:
+		return m.updateOperationInput(msg)
 	case m.screen == palette:
 		old := m.command.Value()
 		m.command, cmd = m.command.Update(msg)

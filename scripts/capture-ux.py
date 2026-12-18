@@ -15,6 +15,7 @@ import signal
 import socket
 import ssl
 import struct
+from urllib.parse import parse_qs, urlparse
 import subprocess
 import tempfile
 import termios
@@ -43,10 +44,25 @@ class CaptureScreen(pyte.Screen):
         for _ in range(count or 1):
             self.cursor.x = max((x for x in self.tabstops if x < self.cursor.x), default=0)
 
+    def scroll_up(self, count=1):
+        self.scroll_region(count, down=False)
+
+    def scroll_down(self, count=1):
+        self.scroll_region(count, down=True)
+
+    def scroll_region(self, count, down):
+        top, bottom = self.margins or (0, self.lines - 1)
+        old_row = self.cursor.y
+        self.cursor.y = top if down else bottom
+        step = self.reverse_index if down else self.index
+        for _ in range(min(count or 1, bottom - top + 1)):
+            step()
+        self.cursor.y = old_row
+
 
 class CaptureStream(pyte.ByteStream):
-    csi = {**pyte.ByteStream.csi, "b": "repeat", "I": "forward_tab", "Z": "backward_tab"}
-    events = pyte.ByteStream.events | {"repeat", "forward_tab", "backward_tab"}
+    csi = {**pyte.ByteStream.csi, "b": "repeat", "I": "forward_tab", "Z": "backward_tab", "S": "scroll_up", "T": "scroll_down"}
+    events = pyte.ByteStream.events | {"repeat", "forward_tab", "backward_tab", "scroll_up", "scroll_down"}
 
 
 class Terminal:
@@ -215,6 +231,10 @@ class Version(BaseHTTPRequestHandler):
             time.sleep(5.15)
         started = self.server.started
         pod = pod_object("worker", "Running", "500m", "1", started)
+        pod["spec"]["containers"][0]["ports"] = [{"name": "http", "containerPort": 8080, "protocol": "TCP"}]
+        pod["status"]["containerStatuses"][0]["lastState"] = {
+            "terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": started},
+        }
         ops_pods = [pod, pod_object("redis", "Running", "100m", "500m", started),
                     pod_object("nginx", "Running", "100m", None, started),
                     pod_object("queue-indexer-long-running-canary-74c9f8c56d-9rdvt", "Running", "100m", "500m", started),
@@ -309,6 +329,46 @@ class Version(BaseHTTPRequestHandler):
             else:
                 self.send_error(404)
                 return
+        elif route.startswith("api/v1/namespaces/ops/pods/worker/log?"):
+            options = parse_qs(urlparse(self.path).query)
+            if options.get("container") != ["worker"] or options.get("tailLines") != ["42"]:
+                self.send_error(400)
+                return
+            prior = options.get("previous") == ["true"]
+            stamp = (self.server.sampled + " ") if options.get("timestamps") == ["true"] else ""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            line = "prior container stopped" if prior else "worker received request"
+            self.wfile.write((stamp + "\x1b]0;fixture-title-injection\a" + line + "\n").encode())
+            self.wfile.flush()
+            if options.get("follow") == ["true"] and not prior:
+                try:
+                    for _ in range(7):
+                        time.sleep(0.3)
+                        self.wfile.write((stamp + "worker dispatched job\n").encode())
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
+            return
+        elif route.startswith(("api/v1/namespaces/ops/events?", "api/v1/events?")):
+            options = parse_qs(urlparse(self.path).query)
+            warning = {
+                "metadata": {"namespace": "ops", "uid": "event-warning"},
+                "involvedObject": {"kind": "Pod", "name": "worker", "namespace": "ops", "uid": "pod-worker"},
+                "type": "Warning", "reason": "FailedScheduling", "count": 3,
+                "message": "\x1b]0;fixture-title-injection\aFixture reported insufficient memory",
+                "source": {"component": "default-scheduler"},
+                "firstTimestamp": started, "lastTimestamp": self.server.sampled,
+            }
+            normal = dict(warning, reason="Scheduled", type="Normal", count=1, message="Fixture assigned worker")
+            unrelated = dict(normal, involvedObject={"kind": "Pod", "name": "old-worker", "uid": "pod-old-worker"})
+            events = [warning, normal, unrelated]
+            if route.startswith("api/v1/events?"):
+                events.append(dict(normal, metadata={"namespace": "kube-system"}, reason="ClusterFixture"))
+            if options.get("fieldSelector") not in (None, ["involvedObject.uid=pod-worker"]):
+                self.send_error(400)
+                return
+            data = listing("Event", events)
         elif route == "api/v1/namespaces/ops/pods/worker":
             data = {"kind": "Pod", "apiVersion": "v1", **pod}
         elif route == "apis/metrics.k8s.io/v1beta1/nodes?limit=250":
@@ -799,15 +859,124 @@ def capture_configured_fleet(args, home, api):
     }, indent=2) + "\n", encoding="utf-8")
 
 
+def capture_operations(args, home, api):
+    api.requests.clear()
+    kubeconfig = home / "ok-infra.yaml"
+    before = inventory(home)
+    terminal = Terminal(args.binary, ["--log-tail", "42"], home, 140, 32, kubeconfigs=(kubeconfig,))
+    try:
+        terminal.wait("Resource explorer", "196%!!", "worker")
+        terminal.send(b"/worker\r")
+        terminal.wait("stale-worker", "worker")
+        terminal.send(b"\x1b[Bd")
+        terminal.wait("Describe resource", "Pods/worker", "OOMKilled", "exit 137", "FailedScheduling")
+        assert "old-worker" not in terminal.text()
+        terminal.capture(args.output, "38-describe-pod", args.font)
+        terminal.send(b"l")
+        terminal.wait("Pod logs", "Container  worker", "tail 42", "Enter starts")
+        terminal.send(b"\r")
+        terminal.wait("worker received request", "worker dispatched job")
+        assert terminal.screen.title != "fixture-title-injection"
+        terminal.send(b"p")
+        terminal.wait("Scroll paused")
+        terminal.send(b"/dispatched\r")
+        terminal.wait("Filter  dispatched", "worker dispatched job")
+        assert "worker received request" not in terminal.text()
+        terminal.capture(args.output, "39-live-pod-logs", args.font)
+        terminal.send(b"/")
+        terminal.wait("Filter  dispatched")
+        terminal.send(b"\x1b")
+        terminal.send(b"v\r")
+        terminal.wait("Previous true", "prior container stopped")
+        terminal.capture(args.output, "40-previous-pod-logs", args.font)
+        terminal.send(b"\x1b")
+        terminal.wait("Resource explorer")
+        terminal.send(b":events\r")
+        terminal.wait("Kubernetes events", "Fixture reported insufficient memory", "Scheduled")
+        assert terminal.screen.title != "fixture-title-injection"
+        terminal.send(b"a")
+        terminal.wait("all namespaces", "ClusterFixture")
+        terminal.send(b"w")
+        terminal.wait("warnings only true", "FailedScheduling")
+        assert "ClusterFixture" not in terminal.text()
+        terminal.capture(args.output, "41-cluster-events", args.font)
+    finally:
+        terminal.close()
+    assert inventory(home) == before
+    trace = list(api.requests)
+    assert any("previous=true" in path for _, path, _ in trace), trace
+    assert any("involvedObject.uid%3Dpod-worker" in path for _, path, _ in trace), trace
+    assert any(path.startswith("/lab/api/v1/events?") for _, path, _ in trace), trace
+    assert all(method == "GET" and account and path.startswith("/lab/") for method, path, account in trace)
+    (args.output / "operations-requests.json").write_text(json.dumps([
+        dict(method=method, path=path, expected_account=account) for method, path, account in trace
+    ], indent=2) + "\n", encoding="utf-8")
+
+
+def capture_native_forwards(args, home):
+    infra, ai, ca = args.forward_fixtures
+    for fixture in (infra, ai):
+        endpoint = urlparse(fixture)
+        assert endpoint.scheme == "https" and endpoint.hostname == "127.0.0.1" and endpoint.port
+        assert endpoint.netloc == f"127.0.0.1:{endpoint.port}" and not (endpoint.path or endpoint.query or endpoint.fragment)
+    (home / "fixture.crt").write_bytes(Path(ca).read_bytes())
+    first = source(home, "ok-infra.yaml", infra, "    token: fixture-ok-infra", "duplicate", "ok-infra")
+    second = source(home, "ok-ai.yaml", ai, "    token: fixture-ok-ai", "duplicate", "ok-ai")
+    before = inventory(home)
+    terminal = Terminal(args.binary, [], home, 135, 32, kubeconfigs=(first, second))
+    try:
+        terminal.wait("Resource explorer", "Target  ok-infra", "worker")
+        terminal.send(b":forward\r")
+        terminal.wait("Review port forward", "Resolved Pod  worker", "Listen on  127.0.0.1")
+        terminal.capture(args.output, "42-forward-review", args.font)
+        terminal.send(b"\r")
+        terminal.wait("Press Enter to start this forward")
+        terminal.send(b"\r")
+        terminal.wait("Port forward manager", "ok-infra / ops / Pods/worker", "Ready", "http://127.0.0.1:")
+        terminal.send(b"\x1b")
+        terminal.wait("Resource explorer")
+        terminal.send(b"c")
+        terminal.wait("Context explorer", "ok-ai", "ok-infra")
+        terminal.send(b"/ok-ai")
+        terminal.wait("Filter", "ok-ai")
+        terminal.send(b"\r\r")
+        terminal.wait("Target health", "Target  ok-ai", "API responded")
+        terminal.send(b":svc\r")
+        terminal.wait("Resource explorer", "Services", "demo")
+        terminal.send(b":forward\r")
+        terminal.wait("Review port forward", "Service 80", "worker:8080")
+        terminal.capture(args.output, "43-service-forward-review", args.font)
+        terminal.send(b"\r")
+        terminal.wait("Press Enter to start this forward")
+        terminal.send(b"\r")
+        terminal.wait("Port forward manager", "ok-ai / ops / Services/demo", "ok-infra / ops / Pods/worker")
+        deadline = time.monotonic() + 6
+        while terminal.text().count("·  Ready") < 2:
+            assert time.monotonic() < deadline, terminal.text()
+            terminal.receive(0.1)
+        terminal.capture(args.output, "44-multicluster-forward-manager", args.font)
+        terminal.send(b"x")
+        terminal.wait("·  Stopped", "·  Ready")
+        terminal.capture(args.output, "45-stop-individual-forward", args.font)
+    finally:
+        terminal.close()
+    assert inventory(home) == before
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--output", type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--font", type=Path, required=True)
+    parser.add_argument("--forward-fixtures", nargs=3, metavar=("INFRA", "AI", "CA"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="okf-ux-", dir="/tmp") as work:
         home = Path(work).resolve()
+        if args.forward_fixtures:
+            capture_native_forwards(args, home)
+            return
         subprocess.run(
             ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
              "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
@@ -830,6 +999,7 @@ def main():
             try:
                 capture(args, home, api)
                 capture_configured_fleet(args, home, api)
+                capture_operations(args, home, api)
             finally:
                 api.shutdown()
                 thread.join(timeout=2)

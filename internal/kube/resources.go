@@ -267,6 +267,7 @@ func field(label, value string) resource.Field { return resource.Field{Label: la
 func podObject(p corev1.Pod) resource.Object {
 	out := object(p.ObjectMeta, string(p.Status.Phase), field("Node", p.Spec.NodeName))
 	out.NodeName = p.Spec.NodeName
+	out.Fields = append(out.Fields, field("Pod reason", p.Status.Reason), field("Pod message", p.Status.Message))
 	if p.Spec.Resources != nil {
 		out.Budget = budget(*p.Spec.Resources)
 	}
@@ -295,7 +296,7 @@ func podObject(p corev1.Pod) resource.Object {
 			out.Ready = condition.Status == corev1.ConditionTrue
 			out.Unhealthy = out.Unhealthy || condition.Status == corev1.ConditionFalse && p.Status.Phase != corev1.PodSucceeded
 		}
-		out.Checks = append(out.Checks, resource.Check{Type: string(condition.Type), Status: string(condition.Status), Reason: condition.Reason})
+		out.Checks = append(out.Checks, resource.Check{Type: string(condition.Type), Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message})
 	}
 	switch {
 	case p.Status.Phase == corev1.PodFailed:
@@ -330,24 +331,33 @@ func container(name, role string, statuses []corev1.ContainerStatus) resource.Co
 			continue
 		}
 		out.Ready, out.Restarts = status.Ready, status.RestartCount
+		out.LastTermination = termination(status.LastTerminationState.Terminated)
 		switch {
 		case status.State.Running != nil:
 			out.State, out.Started = "Running", status.State.Running.StartedAt.Time
 		case status.State.Terminated != nil:
 			out.State = "Terminated"
+			out.Termination = termination(status.State.Terminated)
 			out.Started = status.State.Terminated.StartedAt.Time
 		case status.State.Waiting != nil:
-			out.State = "Waiting"
+			out.State, out.Reason = "Waiting", status.State.Waiting.Reason
 		}
 		break
 	}
 	return out
 }
 
+func termination(state *corev1.ContainerStateTerminated) *resource.Termination {
+	if state == nil {
+		return nil
+	}
+	return &resource.Termination{Reason: state.Reason, ExitCode: state.ExitCode, Finished: state.FinishedAt.Time}
+}
+
 func nodeObject(n corev1.Node) resource.Object {
 	out := object(n.ObjectMeta, "Unknown")
 	for _, c := range n.Status.Conditions {
-		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason})
+		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason, Message: c.Message})
 		if c.Type == corev1.NodeReady {
 			switch c.Status {
 			case corev1.ConditionTrue:
@@ -430,7 +440,7 @@ func deploymentObject(d appsv1.Deployment) resource.Object {
 	out.Condition = condition
 	out.Unhealthy = condition == resource.Degraded || condition == resource.Failed
 	for _, c := range d.Status.Conditions {
-		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason})
+		out.Checks = append(out.Checks, resource.Check{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason, Message: c.Message})
 	}
 	return out
 }

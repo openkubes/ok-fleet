@@ -175,6 +175,18 @@ func (m *Model) resourceKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if command, handled := m.tableKey(msg); handled {
 		return command, true
 	}
+	if !m.sidebarFocused() {
+		switch k {
+		case "l":
+			return m.beginOperation(podLogs, true), true
+		case "d":
+			return m.beginOperation(describeObject, true), true
+		case "e":
+			return m.beginOperation(clusterEvents, true), true
+		case "F":
+			return m.beginOperation(forwardSetup, true), true
+		}
+	}
 	switch k {
 	case "[", "]":
 		delta := 1

@@ -27,6 +27,7 @@ type readPolicy struct {
 	routes   routes
 	next     http.RoundTripper
 	explorer bool
+	logsOnly bool
 	custom   []resource.CustomKey
 }
 
@@ -38,7 +39,7 @@ func (g readPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Host != "" && req.Host != g.origin.Host ||
 		req.RequestURI != "" || req.Body != nil && req.Body != http.NoBody ||
 		req.Close || len(req.TransferEncoding) != 0 || len(req.Trailer) != 0 ||
-		!g.routes.allows(u.Path, u.RawQuery) && (!g.explorer || !g.inventoryRoute(u.Path, u.RawQuery) && !g.metricRoute(u.Path, u.RawQuery)) {
+		!g.allows(u.Path, u.RawQuery) {
 		return nil, errors.New("request outside the read-only fleet policy")
 	}
 	for name := range req.Header {
@@ -47,6 +48,14 @@ func (g readPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return g.next.RoundTrip(req)
+}
+
+func (g readPolicy) allows(path, raw string) bool {
+	if g.logsOnly {
+		return g.logRoute(path, raw)
+	}
+	return g.routes.allows(path, raw) || g.explorer &&
+		(g.inventoryRoute(path, raw) || g.metricRoute(path, raw) || g.eventRoute(path, raw))
 }
 
 func (r routes) allows(path, raw string) bool {

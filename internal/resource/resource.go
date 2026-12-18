@@ -129,11 +129,19 @@ type Budget struct {
 }
 
 type Container struct {
-	Name, Role, State string
-	Ready             bool
-	Restarts          int32
-	Started           time.Time
-	Budget            Budget
+	Name, Role, State            string
+	Reason                       string
+	Termination, LastTermination *Termination
+	Ready                        bool
+	Restarts                     int32
+	Started                      time.Time
+	Budget                       Budget
+}
+
+type Termination struct {
+	Reason   string
+	ExitCode int32
+	Finished time.Time
 }
 
 type Condition uint8
@@ -176,7 +184,7 @@ type NodeInfo struct {
 	Workloads       Workloads
 }
 
-type Check struct{ Type, Status, Reason string }
+type Check struct{ Type, Status, Reason, Message string }
 
 // Object deliberately exposes only structured display fields.
 type Object struct {

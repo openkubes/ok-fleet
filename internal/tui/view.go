@@ -126,6 +126,8 @@ func (m *Model) title(width int) string {
 		title = "Discovery issues"
 	case help:
 		title = "Help"
+	case operationScreen:
+		title = m.operationTitle()
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
@@ -140,6 +142,8 @@ func (m *Model) View() tea.View {
 		lines = append(lines, m.explorerLines()...)
 	} else if m.screen == namespaces {
 		lines = append(lines, m.namespaceLines()...)
+	} else if m.screen == operationScreen {
+		lines = append(lines, m.operationLines()...)
 	} else {
 		panel := m.panelLines()
 		start := min(m.scroll, max(0, len(panel)-m.panelHeight()))
@@ -268,6 +272,8 @@ func (m *Model) panelLines() []string {
 			":po  Pods    :svc  Services    :deploy  Deployments    :no  Nodes",
 			":ing  Ingresses    :crd  CRDs    :config  Fleet configuration",
 			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
+			":events  Namespace events    :pf  Port forward manager",
+			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
 		}
 		if m.browser != nil {
 			body = append(body, "", strings.Join(m.resourceActions(), "    "),
@@ -297,6 +303,8 @@ func (m *Model) footer() string {
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case namespaces:
 		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
+	case operationScreen:
+		return m.operationFooter()
 	case configuration:
 		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:

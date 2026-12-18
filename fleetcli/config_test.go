@@ -1,4 +1,4 @@
-package main
+package fleetcli
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ func TestConfigCommandsAndOfflineValidation(t *testing.T) {
 	runCommand := func(args ...string) (string, error) {
 		t.Helper()
 		var out bytes.Buffer
-		err := run(t.Context(), append([]string{"--config", store, "config"}, args...), strings.NewReader(""), &out)
+		err := Run(t.Context(), append([]string{"--config", store, "config"}, args...), strings.NewReader(""), &out, "")
 		return out.String(), err
 	}
 	for _, args := range [][]string{{"init"}, {"add", "--active", "--auto-connect", "--context", "selected", "edge", kubeconfig}} {

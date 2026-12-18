@@ -59,13 +59,9 @@ type Client struct {
 }
 
 func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
-	endpoint, err := url.Parse(m.Server)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" ||
-		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.RawPath != "" || endpoint.Fragment != "" {
-		return nil, errors.New("The configured HTTPS endpoint is invalid.")
-	}
-	if len(validation.IsDNS1123Label(m.Namespace)) != 0 {
-		return nil, errors.New("The configured namespace is invalid.")
+	endpoint, config, err := targetConfig(m)
+	if err != nil {
+		return nil, err
 	}
 	custom = slices.Clone(custom)
 	for _, key := range custom {
@@ -78,6 +74,29 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 		nodes:       endpoint.Path + "/api/v1/nodes",
 		deployments: endpoint.Path + "/apis/apps/v1/deployments",
 	}
+	transport, auth, err := targetTransport(config)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Transport:     readPolicy{origin: *endpoint, routes: paths, explorer: true, custom: custom, next: auth},
+		CheckRedirect: rejectRedirect,
+		Timeout:       Timeout,
+	}
+	return &Client{
+		endpoint: *endpoint, routes: paths, custom: custom, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
+	}, nil
+}
+
+func targetConfig(m fleet.Material) (*url.URL, *rest.Config, error) {
+	endpoint, err := url.Parse(m.Server)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" ||
+		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.RawPath != "" || endpoint.Fragment != "" {
+		return nil, nil, errors.New("The configured HTTPS endpoint is invalid.")
+	}
+	if len(validation.IsDNS1123Label(m.Namespace)) != 0 {
+		return nil, nil, errors.New("The configured namespace is invalid.")
+	}
 	config := &rest.Config{
 		Host:        m.Server,
 		BearerToken: m.Token,
@@ -85,9 +104,15 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 			CAData: m.CA, CertData: m.Certificate, KeyData: m.Key, ServerName: m.TLSServerName,
 		},
 	}
+	return endpoint, config, nil
+}
+
+func rejectRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func targetTransport(config *rest.Config) (*http.Transport, http.RoundTripper, error) {
 	tlsConfig, err := rest.TLSConfigFor(config)
 	if err != nil {
-		return nil, errors.New("The configured CA or client certificate and key are invalid.")
+		return nil, nil, errors.New("The configured CA or client certificate and key are invalid.")
 	}
 	if tlsConfig == nil {
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -103,18 +128,9 @@ func New(m fleet.Material, custom ...resource.CustomKey) (*Client, error) {
 	}
 	auth, err := rest.HTTPWrappersForConfig(config, transport)
 	if err != nil {
-		return nil, errors.New("The configured authentication settings could not be used.")
+		return nil, nil, errors.New("The configured authentication settings could not be used.")
 	}
-	client := &http.Client{
-		Transport: readPolicy{origin: *endpoint, routes: paths, explorer: true, custom: custom, next: auth},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Timeout: Timeout,
-	}
-	return &Client{
-		endpoint: *endpoint, routes: paths, custom: custom, http: client, transport: transport, limiter: rate.NewLimiter(2, 4),
-	}, nil
+	return transport, auth, nil
 }
 
 func (c *Client) Close() { c.transport.CloseIdleConnections() }
@@ -155,29 +171,37 @@ func (c *Client) get(ctx context.Context, route, query string, limit int64, into
 	}
 	defer resp.Body.Close()
 
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
-		return Unauthorized
-	case resp.StatusCode == http.StatusForbidden:
-		return Forbidden
-	case resp.StatusCode == http.StatusNotFound:
-		return Missing
-	case resp.StatusCode == http.StatusGone:
-		return Expired
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return Throttled
-	case resp.StatusCode >= 500:
-		return Unavailable
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return Redirect
-	case resp.StatusCode != http.StatusOK:
-		return Unexpected
+	if state := responseState(resp.StatusCode); state != Responded {
+		return state
 	}
+
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return transportState(ctx, err)
 	}
 	if int64(len(data)) > limit || json.Unmarshal(data, into) != nil {
+		return Unexpected
+	}
+	return Responded
+}
+
+func responseState(code int) State {
+	switch {
+	case code == http.StatusUnauthorized:
+		return Unauthorized
+	case code == http.StatusForbidden:
+		return Forbidden
+	case code == http.StatusNotFound:
+		return Missing
+	case code == http.StatusGone:
+		return Expired
+	case code == http.StatusTooManyRequests:
+		return Throttled
+	case code >= 500:
+		return Unavailable
+	case code >= 300 && code < 400:
+		return Redirect
+	case code != http.StatusOK:
 		return Unexpected
 	}
 	return Responded

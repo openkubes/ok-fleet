@@ -112,3 +112,17 @@ Operations columns retain CPU/request, CPU/limit, memory/request and memory/limi
 The OpenKubes Cube appears at the right of the header in larger terminals. Use `--no-branding` to hide the signet.
 
 Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) and an independent approval gate.
+
+### Interactive operations (Run 5)
+
+| Action | Workflow |
+| --- | --- |
+| Pod logs | Select a Pod and press `l` or run `:logs`. Choose a container with `[` and `]`. Enter starts the stream. `v` selects previous logs, `f` toggles follow and `t` selects timestamps before starting. Use `p` to hold the viewport and `/` to filter it. `--log-tail` sets the requested tail, from 1 to 10,000 lines. The viewport retains at most 1,024 lines. |
+| Events | `:events` uses the selected namespace. `a` switches to cluster-wide coverage when authorized. From a selected resource, `e` scopes by UID. `w` filters warnings, `s` cycles sort order and `/` filters text. |
+| Describe | Press `d` on a resource. The view shows reported conditions, container restart and termination details, and events for the resource UID. For a Pod, `l` opens logs. |
+| Port forwarding | On a Pod or Service, open `:forward`. Select a port or resolved Service-to-Pod mapping. Tab edits the local port, where 0 allocates a free port, and the Pod remote port. Enter reviews the target. A second Enter starts it. |
+| Port forward manager | Open `:pf`. Use the arrows to select a session and `x` to stop it. Press `X` twice to stop all sessions. Exiting OK Fleet closes all listeners. |
+
+Forwards bind to IPv4 loopback and use the Kubernetes Pod WebSocket streaming endpoint. Each forward requires the API server's authorization and stays tied to the selected context, namespace and Pod identity. The resource transport continues to enforce its GET-only policy. [Kubernetes port-forward authorization](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
+
+The standalone command delegates to `fleetcli.Run`, which accepts a context and terminal streams and has no OpenKubes Runtime dependency. This is the shared entry point for a future `ok fleet` dispatcher. Signing, packaging and OK CLI integration are separate release work.

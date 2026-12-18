@@ -25,3 +25,9 @@ Cancel pending starts on teardown. Close listeners and streams on stop, exit, re
 ## Future qualification gate
 
 Require a separate authorization before implementation, prototype traffic or any live validation. Use deterministic fixtures for Pod and Service port mapping, permission denial, partial start rollback, occupied local ports, owner cancellation, duplicate-context isolation, target replacement and cleanup. Live testing would need explicit target and RBAC approval.
+
+## Run 5 implementation record
+
+The owner separately approved implementation and fixture-only qualification. The transport uses the Kubernetes WebSocket tunnel carrying SPDY, with an explicit same-origin Pod subresource request and no protocol fallback. The guard checks the TLS peer, rejects redirects and proxies, and sends credentials from the selected local context only. A server needs the WebSocket streaming capability and authorization for the request. Server compatibility beyond fixtures remains part of owner acceptance. [Kubernetes streaming transition](https://kubernetes.io/blog/2024/08/20/websockets-transition/) · [Pod streaming API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
+
+The review shows both the original resource and the resolved Pod. Start rereads the Pod UID and, for Services, the selector and chosen mapping. Kubernetes streaming addresses the Pod by name, so it has no UID precondition on the upgrade itself. The session stops when its periodic Pod-identity check observes replacement, it detects a source change, authorization is lost, the stream fails or the user closes it. Service candidates are restricted to the bounded namespace inventory. Each listener uses IPv4 loopback, and the manager allows up to eight active forwards.

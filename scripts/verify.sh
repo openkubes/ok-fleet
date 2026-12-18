@@ -8,7 +8,7 @@ unset KUBECONFIG
 go version
 go env GOOS GOARCH
 printf '\nFormatting\n'
-unformatted=$(gofmt -l cmd internal)
+unformatted=$(gofmt -l cmd fleetcli internal)
 if [ -n "$unformatted" ]; then
     printf '%s\n' "$unformatted"
     exit 1
