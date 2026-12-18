@@ -73,7 +73,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
-		fmt.Fprintln(output, "  --config FILE              Fleet configuration (default ~/.config/okf/config.yaml)")
+		fmt.Fprintln(output, "  --config FILE              Fleet configuration (default ~/.config/ok2/config.yaml)")
 		fmt.Fprintln(output, "  config COMMAND             init, add, list, remove or validate")
 		fmt.Fprintln(output, "  --kubeconfig FILE          Add a configured kubeconfig file (repeatable, in precedence order)")
 		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")

@@ -23,7 +23,7 @@ func (m *Model) configurationLines() []string {
 	}
 	targets := m.catalog.ConfiguredTargets()
 	if len(targets) == 0 {
-		return append(out, "", "No configured clusters. Use okf config init and okf config add.")
+		return append(out, "", "No configured clusters. Use ok2 config init and ok2 config add.")
 	}
 	if target := m.catalog.ConfiguredDefault(); target != "" {
 		out = append(out, "Default active  "+safe(target))

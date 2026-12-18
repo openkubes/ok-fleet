@@ -1,4 +1,6 @@
-# OK Fleet (okf) Homebrew formula — macOS, Linux and Linux-on-WSL2.
+# OK Fleet Homebrew formula — macOS, Linux and Linux-on-WSL2.
+#
+# Package (formula/tap) name: ok-fleet. Installed command: ok2.
 #
 # The release pipeline (scripts/release/formula.sh, driven by the signed
 # SHA256SUMS) rewrites APPROVED_TAG and the four SHA-256 values. The bottle
@@ -6,9 +8,10 @@
 # every other channel (installer, DEB, RPM). WSL2 uses the on_linux blocks via
 # Linuxbrew.
 #
-# Working names only. Public tap name (openkubes/tap/okf) and the `okf` binary
-# name are owner-gated pending trademark clearance (registered EU/US "OKF" marks).
-class Okf < Formula
+# Naming (owner-approved): product/repo stay "OK Fleet" / openkubes/ok-fleet;
+# the CLI command is "ok2" (resolves the crowded "okf" binary-name collision);
+# the distribution/package handle is "ok-fleet" (tap openkubes/tap/ok-fleet).
+class OkFleet < Formula
   desc "Terminal interface for Kubernetes fleets — One Terminal. Any Cluster."
   homepage "https://github.com/openkubes/ok-fleet"
   version "APPROVED_TAG"
@@ -16,37 +19,37 @@ class Okf < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/okf-APPROVED_TAG-darwin-arm64.tar.gz"
+      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/ok2-APPROVED_TAG-darwin-arm64.tar.gz"
       sha256 "REPLACE_WITH_RELEASE_SHA256_darwin_arm64"
     end
     on_intel do
-      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/okf-APPROVED_TAG-darwin-amd64.tar.gz"
+      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/ok2-APPROVED_TAG-darwin-amd64.tar.gz"
       sha256 "REPLACE_WITH_RELEASE_SHA256_darwin_amd64"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/okf-APPROVED_TAG-linux-arm64.tar.gz"
+      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/ok2-APPROVED_TAG-linux-arm64.tar.gz"
       sha256 "REPLACE_WITH_RELEASE_SHA256_linux_arm64"
     end
     on_intel do
-      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/okf-APPROVED_TAG-linux-amd64.tar.gz"
+      url "https://github.com/openkubes/ok-fleet/releases/download/APPROVED_TAG/ok2-APPROVED_TAG-linux-amd64.tar.gz"
       sha256 "REPLACE_WITH_RELEASE_SHA256_linux_amd64"
     end
   end
 
   def install
-    bin.install "okf"
+    bin.install "ok2"
     pkgshare.install "THIRD-PARTY-NOTICES.md" if File.exist?("THIRD-PARTY-NOTICES.md")
   end
 
   def caveats
     "OK Fleet is standalone and needs no OpenKubes Runtime. It reads your " \
-    "existing kubeconfig read-only. Run: okf --help"
+    "existing kubeconfig read-only. Run: ok2 --help"
   end
 
   test do
-    assert_match "OK Fleet", shell_output("#{bin}/okf --help")
+    assert_match "OK Fleet", shell_output("#{bin}/ok2 --help")
   end
 end

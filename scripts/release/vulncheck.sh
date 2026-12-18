@@ -2,7 +2,7 @@
 # Vulnerability scan with govulncheck across source, package, module and binary
 # modes for every target. Pinned scanner. By default scans against the LIVE Go
 # vulnerability database so a release re-establishes clearance at release time
-# (Run 5's frozen snapshot is point-in-time only). Pass a db dir in OKF_VULNDB
+# (Run 5's frozen snapshot is point-in-time only). Pass a db dir in OK2_VULNDB
 # to pin a snapshot for an air-gapped reproducible scan.
 #
 # Usage: vulncheck.sh <binaries-dir> <out-dir>
@@ -23,9 +23,9 @@ GOFLAGS= GOBIN="$GOBIN" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULN_V
 gv="$GOBIN/govulncheck"
 
 db_args=""
-if [ -n "${OKF_VULNDB:-}" ]; then
-    db_args="-db file://$OKF_VULNDB"
-    log "using pinned vulndb snapshot: $OKF_VULNDB"
+if [ -n "${OK2_VULNDB:-}" ]; then
+    db_args="-db file://$OK2_VULNDB"
+    log "using pinned vulndb snapshot: $OK2_VULNDB"
 else
     log "using live vulnerability database (vuln.go.dev)"
 fi
@@ -38,7 +38,7 @@ status=0
 
 for platform in $REL_PLATFORMS; do
     goos=${platform%-*}; goarch=${platform#*-}
-    bin="$BIN/$platform/okf"
+    bin="$BIN/$platform/ok2"
     log "vulncheck $platform (source, package, binary)"
     # shellcheck disable=SC2086
     GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \

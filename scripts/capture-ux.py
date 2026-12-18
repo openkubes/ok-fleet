@@ -805,7 +805,7 @@ def capture_configured_fleet(args, home, api):
     session_home = home / "fleet-home"
     session_home.mkdir()
     (session_home / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
-    fleet_file = session_home / ".config" / "okf" / "config.yaml"
+    fleet_file = session_home / ".config" / "ok2" / "config.yaml"
     origin = f"https://127.0.0.1:{api.server_port}"
     references = {
         name: source(session_home, name + ".yaml", f"{origin}/{endpoint}",
@@ -1004,7 +1004,7 @@ def main():
     parser.add_argument("--forward-fixtures", nargs=3, metavar=("INFRA", "AI", "CA"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="okf-ux-", dir="/tmp") as work:
+    with tempfile.TemporaryDirectory(prefix="ok2-ux-", dir="/tmp") as work:
         home = Path(work).resolve()
         if args.forward_fixtures:
             capture_native_forwards(args, home)

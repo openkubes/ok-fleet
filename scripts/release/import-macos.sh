@@ -5,8 +5,8 @@
 # unsigned, or ad-hoc, this exits non-zero and nothing is finalized.
 #
 # Usage: import-macos.sh <release-dir> <signed-darwin-dir>
-#   <signed-darwin-dir> holds the signed binaries as <platform>/okf
-#   (e.g. darwin-arm64/okf, darwin-amd64/okf).
+#   <signed-darwin-dir> holds the signed binaries as <platform>/ok2
+#   (e.g. darwin-arm64/ok2, darwin-amd64/ok2).
 #
 # Checks (every darwin target):
 #   1. present          — else fail "claimed but missing".
@@ -28,7 +28,7 @@ darwin="darwin-arm64 darwin-amd64"
 on_macos=0; [ "$(uname -s)" = Darwin ] && on_macos=1
 
 for platform in $darwin; do
-    bin="$SIGNED/$platform/okf"
+    bin="$SIGNED/$platform/ok2"
     [ -f "$bin" ] || die "apple_signed claimed, but signed binary is MISSING: $bin"
 
     state=$(python3 "$SCRIPT_DIR/machosig.py" "$bin" || true)
@@ -51,7 +51,7 @@ assert the Developer ID chain + notarization via codesign/spctl)"
     fi
 
     mkdir -p "$REL/bin/$platform"
-    cp "$bin" "$REL/bin/$platform/okf"
+    cp "$bin" "$REL/bin/$platform/ok2"
     log "$platform: imported signed binary into the release tree"
 done
 

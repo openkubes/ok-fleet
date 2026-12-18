@@ -1,5 +1,5 @@
 #!/bin/sh
-# OK Fleet (okf) standalone installer — rootless, verification-mandatory.
+# OK Fleet (ok2) standalone installer — rootless, verification-mandatory.
 #
 #   curl -fsSL https://.../install.sh | sh
 #
@@ -9,18 +9,18 @@
 #   * verifies the cosign signature over SHA256SUMS against ONE exact, immutable
 #     GitHub Actions workflow identity (no regex, no env override, no bypass),
 #   * verifies the archive's SHA-256 against that manifest (integrity),
-#   * refuses to overwrite an existing, unmanaged `okf` on PATH (naming collision),
+#   * refuses to overwrite an existing, unmanaged `ok2` on PATH (naming collision),
 #   * installs rootless into ~/.local/bin (no sudo, no system paths),
 #   * installs independently of the OpenKubes Runtime.
 #
 # Nothing is installed unless BOTH the signature and the checksum verify.
 #
-# Configuration (environment): OKF_VERSION (release tag), OKF_BASE_URL (artifact
-# base URL), OKF_BINDIR (install dir). The signing identity is NOT configurable.
+# Configuration (environment): OK2_VERSION (release tag), OK2_BASE_URL (artifact
+# base URL), OK2_BINDIR (install dir). The signing identity is NOT configurable.
 set -eu
 
 OWNER_REPO="openkubes/ok-fleet"
-: "${OKF_BASE_URL:=https://github.com/${OWNER_REPO}/releases/download}"
+: "${OK2_BASE_URL:=https://github.com/${OWNER_REPO}/releases/download}"
 
 # ONE exact, immutable signing identity. Not overridable — a user-settable
 # identity would be a verification bypass. Must match scripts/release/sign.sh,
@@ -70,24 +70,25 @@ main() {
     detect_platform
     have tar || die "need tar"
 
-    version=${OKF_VERSION:-}
-    [ -n "$version" ] || die "set OKF_VERSION to the release tag to install \
+    version=${OK2_VERSION:-}
+    [ -n "$version" ] || die "set OK2_VERSION to the release tag to install \
 (automatic 'latest' resolution is enabled once the owner publishes a release)"
 
-    bindir=${OKF_BINDIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}
-    target="$bindir/okf"
+    bindir=${OK2_BINDIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}
+    target="$bindir/ok2"
 
-    # Naming-collision guard: never overwrite an existing `okf` that this
-    # installer does not manage (a different tool named okf may be on PATH).
-    existing=$(command -v okf 2>/dev/null || true)
+    # Naming-collision guard: never overwrite an existing `ok2` that this
+    # installer does not manage (a different tool named ok2 may be on PATH).
+    existing=$(command -v ok2 2>/dev/null || true)
     if [ -n "$existing" ] && [ "$existing" != "$target" ]; then
-        die "an existing 'okf' is already on PATH at $existing. Refusing to \
-overwrite it. Set OKF_BINDIR to a dedicated directory, or remove/rename the \
-existing binary first. (OK Fleet's CLI name is under review — see docs.)"
+        die "an existing 'ok2' is already on PATH at $existing. Refusing to \
+overwrite it. Set OK2_BINDIR to a dedicated directory, or remove/rename the \
+existing binary first. (OK Fleet installs its CLI as 'ok2'; it never clobbers \
+an unrelated 'ok2' it did not place.)"
     fi
 
-    archive="okf-${version}-${PLATFORM}.tar.gz"
-    base="${OKF_BASE_URL}/${version}"
+    archive="ok2-${version}-${PLATFORM}.tar.gz"
+    base="${OK2_BASE_URL}/${version}"
 
     tmp=$(mktemp -d) ; trap 'rm -rf "$tmp"' EXIT INT TERM
     cd "$tmp"
@@ -116,23 +117,23 @@ Verification is mandatory and cannot be skipped."
         || die "CHECKSUM VERIFICATION FAILED — aborting. Do not install."
 
     # 3) Rootless install.
-    datadir=${XDG_DATA_HOME:-$HOME/.local/share}/okf
+    datadir=${XDG_DATA_HOME:-$HOME/.local/share}/ok2
     mkdir -p "$bindir" "$datadir"
     tar -xzf "$archive"
-    src=$(find . -type f -name okf | head -1)
-    [ -n "$src" ] || die "archive did not contain the okf binary"
+    src=$(find . -type f -name ok2 | head -1)
+    [ -n "$src" ] || die "archive did not contain the ok2 binary"
     install -m 0755 "$src" "$target" 2>/dev/null || {
         cp "$src" "$target" && chmod 0755 "$target"; }
     for d in LICENSE NOTICE THIRD-PARTY-NOTICES.md README.txt; do
         f=$(find . -type f -name "$d" | head -1) && [ -n "$f" ] && cp "$f" "$datadir/" || true
     done
 
-    say "installed okf ${version} to $target (rootless, verified)"
+    say "installed ok2 ${version} to $target (rootless, verified)"
     case ":$PATH:" in
         *":$bindir:"*) : ;;
         *) say "note: $bindir is not on PATH. Add it:  export PATH=\"$bindir:\$PATH\"" ;;
     esac
-    "$target" --help >/dev/null 2>&1 && say "self-check: okf --help OK" || true
+    "$target" --help >/dev/null 2>&1 && say "self-check: ok2 --help OK" || true
 }
 
 main "$@"

@@ -2,11 +2,11 @@
 #
 #   * manual dispatch only; `release` environment (restricted to main).
 #   * TWO explicit, fail-closed revisions:
-#       - app_sha     = the frozen Run 5 APPLICATION source (must equal the
+#       - app_sha     = the qualified ok2 APPLICATION baseline (must equal the
 #                       qualified baseline; the build re-verifies the bytes).
 #       - tooling_sha = the pinned release TOOLING revision (provides scripts/,
 #                       packaging/, license files). Never silently substituted.
-#     The frozen app tree is built byte-identical to Run 5; the tooling is
+#     The ok2 app baseline tree is built byte-identical to its qualified digests; the tooling is
 #     overlaid without dirtying it (buildvcs stays clean).
 #   * NO reviewer gate is assumed. Production signing runs ONLY when dispatched
 #     with authorize_signing=true; a default dispatch writes nothing to
@@ -16,13 +16,13 @@
 #     (macos-sign.sh -> import-macos.sh -> checksums.sh -> sign.sh); CI refuses
 #     to sign a manifest whose darwin bytes it cannot verify (fail-closed).
 #   * least privilege; every action pinned by commit SHA; no publish step.
-name: okf release (gated)
+name: ok2 release (gated)
 
 on:
   workflow_dispatch:
     inputs:
       app_sha:
-        description: "Frozen Run 5 APPLICATION source commit (must equal the qualified baseline)."
+        description: "Qualified ok2 APPLICATION baseline commit (must equal OK2_APP_BASELINE)."
         required: true
       tooling_sha:
         description: "Pinned release TOOLING commit (must contain scripts/release/)."
@@ -40,9 +40,9 @@ permissions:
   contents: read
 
 env:
-  OKF_APP_BASELINE: "0da273f38640d8e5f8cde4b9702ba36ca7209435"
-  OKF_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
-  OKF_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
+  OK2_APP_BASELINE: "78e71446061e79388deb88e9e6aadcaa23e41530"
+  OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
+  OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 
 jobs:
   build:
@@ -53,8 +53,8 @@ jobs:
     steps:
       - name: Fail-closed input validation
         run: |
-          test "${{ github.event.inputs.app_sha }}" = "${OKF_APP_BASELINE}" \
-            || { echo "app_sha must equal the frozen Run 5 baseline ${OKF_APP_BASELINE}"; exit 1; }
+          test "${{ github.event.inputs.app_sha }}" = "${OK2_APP_BASELINE}" \
+            || { echo "app_sha must equal the qualified ok2 app baseline ${OK2_APP_BASELINE}"; exit 1; }
           case "${{ github.event.inputs.tooling_sha }}" in
             ????????????????????????????????????????) : ;;
             *) echo "tooling_sha must be a full 40-char commit SHA"; exit 1 ;;
@@ -74,7 +74,7 @@ jobs:
       - name: Overlay tooling onto the frozen tree without dirtying it
         working-directory: app
         run: |
-          test "$(git rev-parse HEAD)" = "${OKF_APP_BASELINE}" || { echo "frozen app HEAD mismatch"; exit 1; }
+          test "$(git rev-parse HEAD)" = "${OK2_APP_BASELINE}" || { echo "app baseline HEAD mismatch"; exit 1; }
           test -f ../tooling/scripts/release/build.sh || { echo "tooling_sha has no release scripts"; exit 1; }
           excl="$(git rev-parse --git-path info/exclude)"
           for p in scripts packaging LICENSE NOTICE THIRD-PARTY-NOTICES.md dependency-license-inventory.tsv install.sh; do
@@ -86,7 +86,7 @@ jobs:
             fi
             printf '%s\n' "$p" >> "$excl"
           done
-          test -z "$(git status --porcelain)" || { echo "frozen tree dirty after overlay"; git status --porcelain; exit 1; }
+          test -z "$(git status --porcelain)" || { echo "baseline tree dirty after overlay"; git status --porcelain; exit 1; }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: app/go.mod
@@ -105,11 +105,11 @@ jobs:
         working-directory: app
         run: |
           python3 scripts/release/package.py --binaries out/release/bin \
-            --output out/release/archives --version "run6-${OKF_APP_BASELINE:0:7}" \
-            --commit "${OKF_APP_BASELINE}" --epoch "$(git show -s --format=%ct HEAD)" \
+            --output out/release/archives --version "run6-${OK2_APP_BASELINE:0:7}" \
+            --commit "${OK2_APP_BASELINE}" --epoch "$(git show -s --format=%ct HEAD)" \
             --docs LICENSE NOTICE THIRD-PARTY-NOTICES.md
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
-          sh scripts/release/packages.sh out/release/bin out/release/packages "run6-${OKF_APP_BASELINE:0:7}"
+          sh scripts/release/packages.sh out/release/bin out/release/packages "run6-${OK2_APP_BASELINE:0:7}"
       - name: Provenance (records app_sha AND tooling_sha)
         working-directory: app
         run: |
@@ -123,7 +123,7 @@ jobs:
         run: sh scripts/release/checksums.sh out/release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: okf-release-candidate
+          name: ok2-release-candidate
           path: |
             app/out/release/**
             app/out/vuln/**
@@ -155,7 +155,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
         with:
-          name: okf-release-candidate
+          name: ok2-release-candidate
           path: candidate
       - name: Finalize manifest over the final artifacts
         run: sh tooling/scripts/release/checksums.sh candidate/release
@@ -173,12 +173,12 @@ jobs:
           cd candidate/release
           cosign sign-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS
           cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-            --certificate-identity "${OKF_COSIGN_IDENTITY}" \
-            --certificate-oidc-issuer "${OKF_COSIGN_ISSUER}" \
+            --certificate-identity "${OK2_COSIGN_IDENTITY}" \
+            --certificate-oidc-issuer "${OK2_COSIGN_ISSUER}" \
             SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: okf-signed-manifest
+          name: ok2-signed-manifest
           path: candidate/release/SHA256SUMS.sigstore.json
           if-no-files-found: error
       # NO publish/release step.
