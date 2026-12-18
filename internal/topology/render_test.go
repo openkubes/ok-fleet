@@ -14,10 +14,13 @@ func TestRenderShowsBothClustersAndNodes(t *testing.T) {
 			t.Errorf("render missing %q\n%s", want, out)
 		}
 	}
-	// Two clusters means no conflation: both names present even with the same
-	// workload name in each.
-	if strings.Count(out, "checkout") < 1 {
-		t.Error("expected workload tiles rendered")
+	// Tiles are glyph+revision (kube-ops-view style), not workload names. Both
+	// clusters' distinct revisions must appear — evidence the tiles rendered and
+	// the two clusters are not conflated.
+	for _, rev := range []string{"r12", "r13"} {
+		if !strings.Contains(out, rev) {
+			t.Errorf("expected revision tile %q in render\n%s", rev, out)
+		}
 	}
 }
 
