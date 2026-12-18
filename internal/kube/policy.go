@@ -28,6 +28,7 @@ type readPolicy struct {
 	next     http.RoundTripper
 	explorer bool
 	logsOnly bool
+	watcher  bool
 	custom   []resource.CustomKey
 }
 
@@ -53,6 +54,9 @@ func (g readPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 func (g readPolicy) allows(path, raw string) bool {
 	if g.logsOnly {
 		return g.logRoute(path, raw)
+	}
+	if g.watcher {
+		return g.watchAllows(path, raw)
 	}
 	return g.routes.allows(path, raw) || g.explorer &&
 		(g.inventoryRoute(path, raw) || g.metricRoute(path, raw) || g.eventRoute(path, raw))
