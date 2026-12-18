@@ -54,7 +54,7 @@ Retained evidence (GitHub Actions, go1.27.5):
 Build `ok2`, run `:topology`, step the six scenarios against the matrix in
 `01-PERSONAL-ACCEPTANCE.md`. Per owner directive, autonomous work stops here.
 
-## Run 7B — Gate A (offline implementation) IN PROGRESS
+## Run 7B — Gate A (offline implementation) COMPLETE
 
 ADR-002 Accepted (three-way review complete). Gate A (offline implementation)
 GO given; Gate B (live cluster access) still pending a separate owner approval.
@@ -80,18 +80,32 @@ Done (CI-qualified):
   `SyncPartial`, deterministic no-leak `Stop`; nodes+pods decode/compose to a
   `ClusterView` (metrics Absent offline); additive `SyncState` on ClusterView.
 
-Remaining in Gate A:
-- Step 3 (full) — deployments/replicasets/services/endpointslices mapping
-  (workload revisions + observed active-backend correlation) with G6
-  conclusion-suppression on partial/restricted/unsynced facets.
-- Step 4 — wire LiveSource into the topology TUI as a selectable Source.
-- Step 5 — full security/functional/regression/budget/reconnect/lifecycle sweep.
-- Step 6 — fresh macOS arm64 ok2-preview with checksum + provenance.
-- Then stop at Gate B with evidence + a read-only live acceptance plan for
-  `ok-ai` and `ok-iot`.
-- Optional Argo Rollouts / rollout-CRD adapter (follow-up ticket per KISS).
-- Folding `:topology` into the product README.
-- Jira: not modified — can file the Run 7 story + subtasks under OK-259 on request.
+- **Step 3 (full)** — `live_map.go`: deployments/replicasets/services/
+  endpointslices mapping — workload revision ladder + observed active-backend
+  correlation (ready endpoint → pod → revision, `""` when mixed/unknown); **G6
+  conclusion-suppression** (`derive` gate) when services/endpointslices/pods are
+  unsynced, restricted or budget-truncated; observed PrevRev switch tracked.
+- **Step 4** — `internal/tui`: source-agnostic topology screen with a live mode
+  (green **LIVE** banner vs FIXTURE PLAYBACK, per-cluster sync badges). The
+  `:topology-live` command is **gated to Gate B** — it shows a notice and never
+  contacts a cluster in this build; the live render path is exercised offline.
+- **Step 5** — full sweep green on every push (gofmt, `go mod verify`, `go vet`,
+  `go test -race ./...`, build) on ubuntu-24.04 + macos-15 under go1.27.5.
+- **Step 6** — `ok2-preview` (darwin/arm64, unsigned) from `dd37165`, SHA256
+  `4d84711bed0cda79eae80ae3c0537947d06037be7df314d5afac0cd2663c77f1` (preview
+  run `50396082777`).
+
+## Reached: Gate B (live cluster access) — PENDING owner approval
+
+Gate A is complete and CI-qualified. **Stop here.** A separate explicit owner GO
+is required for live cluster access. The read-only live acceptance plan for
+`ok-ai`/`ok-iot` — Gate B wiring, the read-only ClusterRole, run steps, audit-log
+verification checklist and safeguards — is in
+[`04-GATE-B-LIVE-ACCEPTANCE-PLAN.md`](04-GATE-B-LIVE-ACCEPTANCE-PLAN.md).
+
+Not started (owner-gated / later): Argo Rollouts adapter (follow-up ticket);
+folding `:topology`/`:topology-live` into the product README; Jira story under
+OK-259. No merge, signing or publication.
 
 ## Gates respected
 No merge to main, no signing, no publication, no live cluster access. Branch
