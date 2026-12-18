@@ -1,0 +1,71 @@
+# shellcheck shell=sh
+# Shared helpers for the OK Fleet release pipeline. POSIX sh. No bashisms.
+# Sourced, never executed. Fail-closed: callers set `set -eu` via rel_init.
+
+REL_COMMIT_EXPECTED="0da273f38640d8e5f8cde4b9702ba36ca7209435"
+REL_GO_VERSION="go1.27.5"
+REL_PLATFORMS="darwin-arm64 darwin-amd64 linux-arm64 linux-amd64"
+
+rel_init() {
+    set -eu
+    umask 077
+    LC_ALL=C
+    export LC_ALL
+    REL_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+    export REL_ROOT
+}
+
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"
+}
+
+# sha256 of a file, bare hex, portable across coreutils and BSD.
+rel_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -- "$1" | awk '{print $1}'
+    else
+        shasum -a 256 -- "$1" | awk '{print $1}'
+    fi
+}
+
+# Assert the working tree is the exact frozen commit and is clean.
+rel_assert_source() {
+    need git
+    commit=$(git -C "$REL_ROOT" rev-parse HEAD)
+    [ -z "$(git -C "$REL_ROOT" status --porcelain)" ] ||
+        die "working tree is dirty; release builds require a clean checkout"
+    if [ "${REL_ALLOW_ANY_COMMIT:-0}" != "1" ]; then
+        [ "$commit" = "$REL_COMMIT_EXPECTED" ] ||
+            die "HEAD $commit != frozen baseline $REL_COMMIT_EXPECTED (set REL_ALLOW_ANY_COMMIT=1 to override for a later approved SHA)"
+    fi
+    REL_COMMIT=$commit
+    REL_EPOCH=$(git -C "$REL_ROOT" show -s --format=%ct HEAD)
+    export REL_COMMIT REL_EPOCH
+}
+
+# Assert the active Go toolchain is exactly the pinned version. The toolchain
+# itself is fetched and cryptographically verified by Go's module checksum
+# database (golang.org/toolchain via sum.golang.org); this only asserts the
+# effective version so a drifted host toolchain fails closed.
+rel_assert_toolchain() {
+    need go
+    v=$(GOTOOLCHAIN=local go version 2>/dev/null | awk '{print $3}') || v=""
+    if [ "$v" != "$REL_GO_VERSION" ]; then
+        # Allow the managed toolchain to supply the pinned version.
+        v=$(go version 2>/dev/null | awk '{print $3}') || v=""
+    fi
+    [ "$v" = "$REL_GO_VERSION" ] ||
+        die "active Go toolchain is '$v', expected $REL_GO_VERSION (provision it with scripts/release/toolchain.sh)"
+}
+
+# Write SHA256SUMS over the given files, relative to $1, deterministically.
+# Rule of record: SHA256SUMS is always written LAST and never references itself.
+rel_write_sha256sums() {
+    _dir=$1
+    shift
+    ( cd "$_dir" && for f in "$@"; do printf '%s  %s\n' "$(rel_sha256 "$f")" "$f"; done |
+        LC_ALL=C sort -k2 ) > "$_dir/SHA256SUMS"
+}
