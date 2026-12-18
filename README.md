@@ -1,8 +1,35 @@
-# OK Fleet · Run 4
+# OK Fleet · Run 5
 
 One Terminal. Any Cluster.
 
-This private working build opens Pods from the active Kubernetes context and keeps fleet health visible in a persistent sidebar. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet health in a persistent sidebar, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward.
+
+Run 5 implementation and loopback qualification are complete. Personal testing confirmed a live Pod log stream on one cluster. Live acceptance of the other interactive workflows across the fleet remains open. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+
+## Work in the terminal
+
+After [building](#build-and-verify), run the binary from the shell that holds your Kubernetes context.
+
+```sh
+./bin/okf
+# Or choose an existing fleet configuration.
+./bin/okf --config ./fleet.yaml
+```
+
+The header shows the selected target, resource and namespace. The left pane lists cluster health, and the right pane shows the selected resource view. The highlighted indicator shows which pane has focus. The footer lists the keys available in the current view.
+
+| Task | Keys |
+| --- | --- |
+| Switch between the fleet sidebar and the resource pane | Tab, then the arrow keys to select a cluster or resource |
+| Choose a namespace | `n`, type its name, then Enter |
+| Open Pods from a Namespace row or its details | `x` |
+| Find a view or action by name | `:` opens the command palette |
+| Review configured fleet targets | `:config` |
+| Give the resource view the full terminal width | `f` in the resource explorer |
+| Open contextual help or go back | `?` or Esc |
+| Exit | `q` or Ctrl+C |
+
+To follow a workload, select its namespace, highlight the Pod, then press `l` and Enter. In the log view, `f` toggles follow mode, `/` filters the buffered lines and `p` pauses scrolling. Use Left and Right in a resource table to reach columns outside the viewport. The interface adapts when you resize the terminal and supports light, dark and monochrome display.
 
 ## Build and verify
 
@@ -19,13 +46,19 @@ The test suite generates its own kubeconfigs and loopback TLS servers. The execu
 For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenSSL and a local monospace TrueType font.
 
 ```sh
-python3.12 -m venv /tmp/okf-ux-env
-/tmp/okf-ux-env/bin/python -m pip install -r scripts/ux-requirements.txt
-python3 scripts/bounded.py 190 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
-  --binary bin/okf --output /tmp/okf-ux --font /System/Library/Fonts/Menlo.ttc
+capture=$(mktemp -d /tmp/okf-ux.XXXXXX)
+font=/System/Library/Fonts/Menlo.ttc
+python3.12 -m venv "$capture/venv"
+"$capture/venv/bin/python" -m pip install -r scripts/ux-requirements.txt
+python3 scripts/bounded.py 230 "$capture/venv/bin/python" scripts/capture-ux.py \
+  --binary bin/okf --output "$capture/terminal" --font "$font"
+
+OKF_CAPTURE_BINARY="$PWD/bin/okf" OKF_CAPTURE_OUTPUT="$capture/forwarding" \
+OKF_CAPTURE_PYTHON="$capture/venv/bin/python" OKF_CAPTURE_FONT="$font" \
+  go test -race -count=1 -timeout 55s -run TestCaptureNativeForwarding -v ./internal/forwarding
 ```
 
-On Linux set `--font` to an installed path, such as `/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf`.
+On Linux set `font` to an installed path, such as `/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf`.
 
 ## Persistent fleet configuration
 
@@ -111,9 +144,7 @@ Operations columns retain CPU/request, CPU/limit, memory/request and memory/limi
 
 The OpenKubes Cube appears at the right of the header in larger terminals. Use `--no-branding` to hide the signet.
 
-Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) and an independent approval gate.
-
-### Interactive operations (Run 5)
+## Interactive operations
 
 | Action | Workflow |
 | --- | --- |
@@ -123,6 +154,6 @@ Port forwarding has a [separate design proposal](docs/discovery/04-PORT-FORWARDI
 | Port forwarding | On a Pod or Service, open `:forward`. Select a port or resolved Service-to-Pod mapping. Tab edits the local port, where 0 allocates a free port, and the Pod remote port. Enter reviews the target. A second Enter starts it. |
 | Port forward manager | Open `:pf`. Use the arrows to select a session and `x` to stop it. Press `X` twice to stop all sessions. Exiting OK Fleet closes all listeners. |
 
-Forwards bind to IPv4 loopback and use the Kubernetes Pod WebSocket streaming endpoint. Each forward requires the API server's authorization and stays tied to the selected context, namespace and Pod identity. The resource transport continues to enforce its GET-only policy. [Kubernetes port-forward authorization](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
+Forwards bind to IPv4 loopback and use the Kubernetes Pod WebSocket streaming endpoint. Each forward requires the API server's authorization and stays tied to the selected context, namespace and Pod identity. The resource transport continues to enforce its GET-only policy. [Transport design and session lifecycle](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) · [Kubernetes port-forward authorization](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
 
 The standalone command delegates to `fleetcli.Run`, which accepts a context and terminal streams and has no OpenKubes Runtime dependency. This is the shared entry point for a future `ok fleet` dispatcher. Signing, packaging and OK CLI integration are separate release work.
