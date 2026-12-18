@@ -21,6 +21,7 @@ const (
 	help
 	palette
 	namespaces
+	configuration
 )
 
 type Model struct {
@@ -49,9 +50,8 @@ type Model struct {
 	height            int
 	dark              bool
 	loading           bool
-	opening           fleet.ID
+	opening           map[fleet.ID]openingTarget
 	failure           string
-	openCancel        context.CancelFunc
 	openSeq           uint64
 	discoverySeq      uint64
 	browser           *resourceView
@@ -79,7 +79,7 @@ func New(ctx context.Context, service *app.App, brand string) *Model {
 		ctx: ctx, app: service, monitor: app.NewMonitor(), now: time.Now, brand: brand,
 		filter: filter, command: command, dark: true, loading: true, sidebar: true,
 		width: 100, height: 28, nearLimit: 90, utilWarning: 70, utilCritical: 90,
-		notes: make(map[fleet.ID]error), namespaceByTarget: make(map[fleet.ID]string),
+		notes: make(map[fleet.ID]error), opening: make(map[fleet.ID]openingTarget), namespaceByTarget: make(map[fleet.ID]string),
 	}
 }
 
@@ -87,6 +87,11 @@ type discovered struct {
 	sequence uint64
 	catalog  *app.Catalog
 	err      error
+}
+
+type openingTarget struct {
+	sequence uint64
+	cancel   context.CancelFunc
 }
 
 type opened struct {
@@ -131,12 +136,15 @@ func (m *Model) Close() {
 }
 
 func (m *Model) stopOpening() {
-	m.openSeq++
-	if m.openCancel != nil {
-		m.openCancel()
-		m.openCancel = nil
+	for _, pending := range m.opening {
+		pending.cancel()
 	}
-	m.opening = fleet.ID{}
+	clear(m.opening)
+}
+
+func (m *Model) isOpening(id fleet.ID) bool {
+	_, ok := m.opening[id]
+	return ok
 }
 
 func (m *Model) activeID() fleet.ID {
@@ -189,28 +197,35 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading = false
-		if msg.err == nil {
-			previous := m.activeID()
-			m.catalog = msg.catalog
-			m.fleetRows = msg.catalog.Search("")
-			m.active = 0
-			active, note := msg.catalog.Active()
-			m.current, m.startupNote = active.ID, note
-			m.selectID(previous)
-			if m.current != (fleet.ID{}) {
-				m.selectID(m.current)
-			}
-			m.updateRows()
-			m.selectContextRow(m.activeID())
-			if m.current != (fleet.ID{}) {
-				if m.discoverySeq == 0 && m.screen == dashboard && active.Blocked == "" {
-					m.openResource(resource.Collection{Kind: resource.Pods})
-				}
-				return m, m.connect(active)
-			}
-		} else {
-			m.failure = "Discovery could not complete."
+		if msg.err != nil {
+			m.catalog, m.rows, m.fleetRows = nil, nil, nil
+			m.current, m.active, m.selected = fleet.ID{}, 0, 0
+			m.startupNote, m.failure = "", msg.err.Error()
+			return m, nil
 		}
+		previous := m.activeID()
+		m.catalog = msg.catalog
+		m.fleetRows = msg.catalog.Search("")
+		m.active = 0
+		active, note := msg.catalog.Active()
+		m.current, m.startupNote = active.ID, note
+		m.selectID(previous)
+		var cmds []tea.Cmd
+		if m.current != (fleet.ID{}) {
+			m.selectID(m.current)
+			if m.discoverySeq == 0 && m.screen == dashboard && active.Blocked == "" {
+				m.openResource(resource.Collection{Kind: resource.Pods})
+			}
+			cmds = append(cmds, m.connect(active))
+		}
+		m.updateRows()
+		m.selectContextRow(m.activeID())
+		for _, t := range msg.catalog.ConfiguredTargets() {
+			if t.AutoConnect && t.Problem == "" {
+				cmds = append(cmds, m.connect(t.Entry))
+			}
+		}
+		return m, tea.Batch(cmds...)
 	case opened:
 		return m, m.applyOpened(msg)
 	case namespacesLoaded:
@@ -285,6 +300,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.scroll = max(0, m.scroll-1)
 	case "down", "j":
 		m.scroll = min(m.scroll+1, max(0, len(m.panelLines())-m.panelHeight()))
+	case "r":
+		if m.screen == configuration {
+			return m.rescan()
+		}
 	}
 	return nil
 }
@@ -375,14 +394,19 @@ func (m *Model) explore(key string) tea.Cmd {
 	case "?":
 		m.screen, m.back, m.scroll = help, explorer, 0
 	case "r":
-		if !m.loading {
-			m.Close()
-			m.notes = make(map[fleet.ID]error)
-			m.loading, m.failure = true, ""
-			return m.discover()
-		}
+		return m.rescan()
 	}
 	return nil
+}
+
+func (m *Model) rescan() tea.Cmd {
+	if m.loading {
+		return nil
+	}
+	m.Close()
+	m.notes = make(map[fleet.ID]error)
+	m.loading, m.failure = true, ""
+	return m.discover()
 }
 
 func (m *Model) selectTarget(e fleet.Entry) tea.Cmd {
@@ -443,21 +467,21 @@ func (m *Model) selectContextRow(id fleet.ID) {
 }
 
 func (m *Model) connect(e fleet.Entry) tea.Cmd {
-	if m.loading || e.ID == m.opening {
+	if m.loading || m.isOpening(e.ID) {
 		return nil
 	}
-	m.stopOpening()
 	if m.monitor.Session(e.ID) != nil || e.Blocked != "" || errors.Is(m.notes[e.ID], fleet.ErrChanged) {
 		return nil
 	}
-	if m.monitor.Count() >= app.FleetLimit {
+	if m.monitor.Count()+len(m.opening) >= app.FleetLimit {
 		m.notes[e.ID] = errors.New("Monitoring limit reached. Stop a target from the command palette first.")
 		return nil
 	}
 	delete(m.notes, e.ID)
 	ctx, cancel := context.WithCancel(m.ctx)
-	m.openCancel, m.opening = cancel, e.ID
+	m.openSeq++
 	catalog, seq := m.catalog, m.openSeq
+	m.opening[e.ID] = openingTarget{sequence: seq, cancel: cancel}
 	return func() tea.Msg {
 		session, err := catalog.OpenSession(ctx, e)
 		if session != nil && ctx.Err() != nil {
@@ -469,13 +493,15 @@ func (m *Model) connect(e fleet.Entry) tea.Cmd {
 }
 
 func (m *Model) applyOpened(msg opened) tea.Cmd {
-	if msg.sequence != m.openSeq {
+	pending, ok := m.opening[msg.entry.ID]
+	if !ok || pending.sequence != msg.sequence {
 		if msg.session != nil {
 			msg.session.Close()
 		}
 		return nil
 	}
-	m.stopOpening()
+	pending.cancel()
+	delete(m.opening, msg.entry.ID)
 	if msg.err != nil {
 		if !errors.Is(msg.err, context.Canceled) {
 			m.notes[msg.entry.ID] = msg.err

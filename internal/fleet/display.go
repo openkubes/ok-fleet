@@ -8,6 +8,9 @@ import (
 
 // DisplayName is a presentation label. Client selection always uses ID.
 func (e Entry) DisplayName() string {
+	if e.FleetName != "" {
+		return e.FleetName
+	}
 	for _, alias := range e.Aliases {
 		if strings.TrimSpace(alias) != "" {
 			return alias

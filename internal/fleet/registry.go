@@ -21,11 +21,24 @@ import (
 type Inputs struct {
 	Files, Directories []string
 	Aliases            []Alias
+	Targets            []TargetRef
 	Custom             []resource.CustomKey
 }
 
 type Alias struct {
 	Name, File, Context string
+}
+
+// TargetRef selects one context from a named local kubeconfig file.
+type TargetRef struct {
+	Name, File, Context string
+	AutoConnect         bool
+}
+
+type ConfiguredTarget struct {
+	TargetRef
+	Entry   Entry
+	Problem string
 }
 
 // ID is independent of aliases, display text, and kubeconfig current-context.
@@ -41,6 +54,7 @@ type Entry struct {
 	ID                   ID
 	Revision             Revision
 	Cluster, Account     string
+	FleetName            string
 	Namespace, Server    string
 	TLSServerName, Auth  string
 	CertificateAuthority bool
@@ -61,6 +75,7 @@ type Registry struct {
 	sourceDir  map[string]string
 	active     Entry
 	activeNote string
+	targets    []ConfiguredTarget
 }
 
 type candidate struct {
@@ -70,7 +85,8 @@ type candidate struct {
 
 func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 	r := &Registry{sourceDir: make(map[string]string)}
-	files := r.candidates(ctx, inputs)
+	files, paths := r.candidates(ctx, inputs)
+	currentByFile := make(map[string]string)
 	remaining := int64(maxTotalBytes)
 	var current string
 	var configured int
@@ -102,6 +118,7 @@ func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 			r.addIssue(f.path, "Invalid kubeconfig.")
 			continue
 		}
+		currentByFile[f.path] = config.CurrentContext
 		if f.configured && current == "" {
 			current = config.CurrentContext
 		}
@@ -130,9 +147,39 @@ func Scan(ctx context.Context, inputs Inputs) (*Registry, error) {
 			r.addIssue(f.path, "Context limit reached. Additional context records were skipped.")
 		}
 	}
-	r.identify(inputs.Aliases)
+	entries := r.identify(inputs.Aliases)
+	r.resolveTargets(inputs.Targets, paths, currentByFile, entries)
 	r.setActive(current, configured, truncated)
 	return r, ctx.Err()
+}
+
+func (r *Registry) ConfiguredTargets() []ConfiguredTarget { return slices.Clone(r.targets) }
+
+func (r *Registry) resolveTargets(refs []TargetRef, paths, currentByFile map[string]string, entries map[ID]*Entry) {
+	for _, ref := range refs {
+		target := ConfiguredTarget{TargetRef: ref}
+		path := paths[ref.File]
+		current, loaded := currentByFile[path]
+		selected := ref.Context
+		if selected == "" {
+			selected = current
+		}
+		entry := entries[ID{Source: path, Context: selected}]
+		switch {
+		case !loaded:
+			target.Problem = "Kubeconfig unavailable. See discovery issues."
+		case selected == "":
+			target.Problem = "Kubeconfig has no current context. Specify a context in the fleet file."
+		case entry == nil:
+			target.Problem = "Selected context is absent from that kubeconfig."
+		case entry.FleetName != "":
+			target.Problem = "Same source and context already configured as " + entry.FleetName + "."
+		default:
+			entry.FleetName = ref.Name
+			target.Entry, target.Problem = *entry, entry.Blocked
+		}
+		r.targets = append(r.targets, target)
+	}
 }
 
 // Active returns the startup context, or a status message when no configured
@@ -233,9 +280,10 @@ func sourceError(err error) string {
 	}
 }
 
-func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
+func (r *Registry) candidates(ctx context.Context, inputs Inputs) ([]candidate, map[string]string) {
 	var files []candidate
 	seen := make(map[string]bool)
+	paths := make(map[string]string)
 	examined := 0
 	add := func(p, root string, configured bool) {
 		resolved, err := canonical(p)
@@ -244,22 +292,43 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 			r.addIssue(p, "Source does not exist or cannot be resolved.")
 		case !inside(root, resolved):
 			r.addIssue(p, sourceError(errOutside))
-		case !seen[resolved]:
-			seen[resolved] = true
-			files = append(files, candidate{path: resolved, root: root, configured: configured})
+		default:
+			paths[p] = resolved
+			if !seen[resolved] {
+				seen[resolved] = true
+				files = append(files, candidate{path: resolved, root: root, configured: configured})
+			}
 		}
 	}
-	for _, p := range inputs.Files {
+	addFile := func(p string, startup bool) bool {
 		if ctx.Err() != nil || examined == maxCandidates {
-			break
+			return false
 		}
 		examined++
 		root, err := canonical(filepath.Dir(p))
 		if err != nil {
 			r.addIssue(p, "Source directory could not be resolved.")
+		} else {
+			add(p, root, startup)
+		}
+		return true
+	}
+	for _, p := range inputs.Files {
+		if !addFile(p, true) {
+			break
+		}
+	}
+	for _, target := range inputs.Targets {
+		if paths[target.File] != "" {
 			continue
 		}
-		add(p, root, true)
+		if !addFile(target.File, false) {
+			break
+		}
+	}
+	targetPaths := make(map[string]string, len(inputs.Targets))
+	for _, ref := range inputs.Targets {
+		targetPaths[ref.File] = paths[ref.File]
 	}
 	for _, dir := range inputs.Directories {
 		if ctx.Err() != nil || examined == maxCandidates {
@@ -299,10 +368,10 @@ func (r *Registry) candidates(ctx context.Context, inputs Inputs) []candidate {
 	if examined == maxCandidates {
 		r.addIssue("", "Discovery candidate limit reached. Select additional files explicitly.")
 	}
-	return files
+	return files, targetPaths
 }
 
-func (r *Registry) identify(aliases []Alias) {
+func (r *Registry) identify(aliases []Alias) map[ID]*Entry {
 	counts := make(map[string]int, len(r.entries))
 	byID := make(map[ID]*Entry, len(r.entries))
 	for i := range r.entries {
@@ -326,6 +395,7 @@ func (r *Registry) identify(aliases []Alias) {
 	for i := range r.entries {
 		sort.Strings(r.entries[i].Aliases)
 	}
+	return byID
 }
 
 func (r *Registry) Issues() []Issue { return slices.Clone(r.issues) }

@@ -661,6 +661,89 @@ def capture(args, home, api):
     }, indent=2) + "\n", encoding="utf-8")
 
 
+def capture_configured_fleet(args, home, api):
+    """Run the same private CLI and TUI with a real, fixture-only fleet file."""
+    api.requests.clear()
+    api.slow_started.clear()
+    session_home = home / "fleet-home"
+    session_home.mkdir()
+    (session_home / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
+    fleet_file = session_home / ".config" / "okf" / "config.yaml"
+    origin = f"https://127.0.0.1:{api.server_port}"
+    references = {
+        name: source(session_home, name + ".yaml", f"{origin}/{endpoint}",
+                     f"    token: fixture-{endpoint}", "duplicate", cluster="default")
+        for name, endpoint in (("ok-infra", "infra"), ("ok-ai", "ai"), ("ok-mgmt", "slow"),
+                               ("ok-shared", "shared"), ("manual", "manual"))
+    }
+    directory = session_home / "discovery"
+    directory.mkdir()
+    (directory / "fixture.crt").write_bytes((home / "fixture.crt").read_bytes())
+    source(directory, "unrelated.yaml", origin + "/unrelated", "    token: fixture-unrelated", "stray")
+    env = {"HOME": str(session_home), "PATH": os.defpath, "LANG": "en_US.UTF-8"}
+
+    def config(*argv):
+        result = subprocess.run([str(args.binary), "config", *argv], env=env, cwd=session_home,
+                                capture_output=True, check=True, text=True, timeout=8)
+        return result.stdout.strip()
+
+    config("init")
+    for name, path in references.items():
+        flags = ["--auto-connect"] if name != "manual" else []
+        if name == "ok-infra":
+            flags.append("--active")
+        config("add", *flags, name, str(path))
+    listing = config("list")
+    validation = config("validate")
+    assert "Default active ok-infra" in listing and "Valid fleet configuration  ·  5 targets" in validation
+    assert "fixture-" not in fleet_file.read_text() and not api.requests
+    (args.output / "configured-clusters.txt").write_text(listing + "\n\n" + validation + "\n", encoding="utf-8")
+    before = inventory(session_home)
+
+    terminal = Terminal(args.binary, ["--directory", str(directory)], session_home, 145, 38)
+    try:
+        terminal.wait("Resource explorer", "Target  ok-infra", "ns ops", "196%!!")
+        terminal.send(b"o")
+        terminal.wait("Fleet overview", "3 connected", "4 monitored", "Not connected")
+        assert api.slow_started.wait(timeout=1), api.requests
+        terminal.capture(args.output, "27-configured-fleet-concurrent", args.font)
+        terminal.send(b":config\r")
+        terminal.wait("Fleet configuration", "Default active  ok-infra", "5 configured clusters",
+                      "ok-mgmt", "Monitored", "Timed out", "manual")
+        terminal.capture(args.output, "28-configured-fleet-view", args.font)
+    finally:
+        terminal.close()
+
+    startup = list(api.requests)
+    versions = {path for method, path, account in startup if method == "GET" and account and path.endswith("/version")}
+    assert versions == {"/infra/version", "/ai/version", "/shared/version", "/slow/version"}, startup
+    assert all(method == "GET" and account and not path.startswith(("/manual/", "/unrelated/"))
+               for method, path, account in startup), startup
+    assert inventory(session_home) == before
+
+    api.requests.clear()
+    terminal = Terminal(args.binary, ["--config", str(fleet_file)], session_home, 115, 32,
+                        kubeconfigs=(references["ok-ai"],))
+    try:
+        terminal.wait("Resource explorer", "Target  ok-ai", "ns ops", "196%!!")
+        terminal.capture(args.output, "29-configured-fleet-shell-precedence", args.font)
+    finally:
+        terminal.close()
+
+    assert inventory(session_home) == before
+    request_trace = list(api.requests)
+    assert any(path.startswith("/ai/api/v1/namespaces/ops/pods") for _, path, _ in request_trace), request_trace
+    assert all(method == "GET" and account and not path.startswith(("/manual/", "/unrelated/"))
+               for method, path, account in request_trace), request_trace
+    (args.output / "fleet-config-checks.json").write_text(json.dumps({
+        "reference_only": True, "fixture_inventory_restored": True, "offline_validation": True,
+        "default_active": "ok-infra", "shell_override_active": "ok-ai",
+        "unrelated_requests": 0, "manual_requests": 0, "failure_isolated": "slow version probe",
+        "startup_requests": [dict(method=m, path=p, expected_account=a) for m, p, a in startup],
+        "shell_override_requests": [dict(method=m, path=p, expected_account=a) for m, p, a in request_trace],
+    }, indent=2) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=lambda p: Path(p).resolve(), required=True)
@@ -691,6 +774,7 @@ def main():
             thread.start()
             try:
                 capture(args, home, api)
+                capture_configured_fleet(args, home, api)
             finally:
                 api.shutdown()
                 thread.join(timeout=2)

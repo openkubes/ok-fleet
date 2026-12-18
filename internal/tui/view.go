@@ -120,6 +120,8 @@ func (m *Model) title() string {
 		title = "Command palette"
 	case namespaces:
 		title = "Namespace selector"
+	case configuration:
+		title = "Fleet configuration"
 	case issues:
 		title = "Discovery issues"
 	case help:
@@ -242,6 +244,8 @@ func (m *Model) explorerLines() []string {
 func (m *Model) panelLines() []string {
 	var body []string
 	switch m.screen {
+	case configuration:
+		body = m.configurationLines()
 	case issues:
 		if len(m.catalog.Issues()) == 0 {
 			body = []string{"No discovery issues."}
@@ -265,7 +269,7 @@ func (m *Model) panelLines() []string {
 			"Tab  Focus fleet or content    f  Fullscreen    o  Fleet overview",
 			":ns or n  Select a namespace    c  Contexts    x  Pods",
 			":po  Pods    :svc  Services    :deploy  Deployments    :no  Nodes",
-			":ing  Ingresses    :crd  CRDs",
+			":ing  Ingresses    :crd  CRDs    :config  Fleet configuration",
 			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
 		}
 		if m.browser != nil {
@@ -296,6 +300,8 @@ func (m *Model) footer() string {
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case namespaces:
 		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
+	case configuration:
+		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:
 		return "↑ ↓ Scroll   Esc Back   q Quit"
 	default:

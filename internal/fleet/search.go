@@ -16,7 +16,7 @@ func (r *Registry) Search(query string) []Entry {
 	}
 	var matches []match
 	for _, e := range r.entries {
-		fields := []string{e.ID.Context, e.ID.Source, e.Cluster}
+		fields := []string{e.ID.Context, e.ID.Source, e.Cluster, e.FleetName}
 		fields = append(fields, e.Aliases...)
 		score := 0
 		for _, token := range tokens {

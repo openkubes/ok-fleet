@@ -40,7 +40,7 @@ func (m *Model) unmonitoredStatus(e fleet.Entry) string {
 	switch {
 	case e.Blocked != "":
 		return "Blocked"
-	case e.ID == m.opening:
+	case m.isOpening(e.ID):
 		return "Connecting"
 	case errors.Is(m.notes[e.ID], fleet.ErrChanged):
 		return "Rescan required"
@@ -320,7 +320,7 @@ func (m *Model) detailBody(width int, now time.Time) []string {
 		out = append(out, "Blocked  ·  "+e.Blocked)
 	case !monitored && m.notes[e.ID] != nil:
 		out = append(out, safe(m.notes[e.ID].Error()))
-	case !monitored && e.ID == m.opening:
+	case !monitored && m.isOpening(e.ID):
 		out = append(out, "Connecting…")
 	case !monitored:
 		out = append(out, "Not connected. Press Enter to connect.")

@@ -21,11 +21,45 @@ For an isolated end-to-end run and terminal PNG captures, use Python 3.12, OpenS
 ```sh
 python3.12 -m venv /tmp/okf-ux-env
 /tmp/okf-ux-env/bin/python -m pip install -r scripts/ux-requirements.txt
-python3 scripts/bounded.py 170 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
+python3 scripts/bounded.py 190 /tmp/okf-ux-env/bin/python scripts/capture-ux.py \
   --binary bin/okf --output /tmp/okf-ux --font /System/Library/Fonts/Menlo.ttc
 ```
 
 On Linux set `--font` to an installed path, such as `/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf`.
+
+## Persistent fleet configuration
+
+OK Fleet reads `~/.config/okf/config.yaml` on startup, or the file selected by `--config FILE`. A missing default file leaves shell-based discovery available. A missing explicit file or invalid configuration is reported before starting any sessions.
+
+```yaml
+version: 1
+active: lab
+clusters:
+  - name: lab
+    kubeconfig: /path/to/lab.yaml
+    autoConnect: true
+  - name: staging
+    kubeconfig: ./staging.yaml
+    context: staging-reader
+    autoConnect: true
+```
+
+A fleet entry selects exactly one context from its own file. Omit `context` to use that file's current context. Use an absolute path, a path relative to the fleet file, or a path beginning with `~/`. The fleet file holds names, references and startup choices. The kubeconfig retains its credentials and current context.
+
+An explicit `--kubeconfig` selection, or a nonempty `KUBECONFIG` list when using ambient sources, takes precedence for the foreground. Otherwise the fleet's `active` entry takes precedence. Without `active`, the first usable auto-connect entry supplies the foreground. If the fleet has entries and all are manual, choose a target with Enter. An empty fleet retains standard kubeconfig startup. A fleet's active choice is allowed to connect as the foreground even if its background auto-connect flag is off.
+
+Targets with `autoConnect: true` use independent clients and enter the bounded monitor. The app preserves the 11-target monitor budget and four shared operation slots. The foreground is queued first at startup. Directory-only discoveries remain available for deliberate selection. A terminal session can reload the configuration with `r` in the `:config` view.
+
+```sh
+okf config init
+okf config add --active --auto-connect lab "$HOME/.kube/lab.yaml"
+okf config add --context staging-reader --auto-connect staging "$HOME/.kube/staging.yaml"
+okf config list
+okf config validate
+okf config remove staging
+```
+
+Put `--config FILE` before `config` when editing a separate file. Validation resolves each reference and checks whether an isolated client can be prepared locally. It provides credential and TLS setup diagnostics without dialing the API. Remove edits the fleet file and clears its active choice if necessary. It leaves the referenced kubeconfig intact.
 
 ## Context explorer
 

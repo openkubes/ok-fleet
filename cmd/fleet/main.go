@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/openkubes/ok-fleet/internal/app"
+	"github.com/openkubes/ok-fleet/internal/config"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/resource"
 	"github.com/openkubes/ok-fleet/internal/tui"
@@ -35,6 +36,7 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	var paths fleet.Inputs
 	flags := flag.NewFlagSet("fleet", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	configPath := flags.String("config", "", "Fleet configuration file")
 	flags.Func("kubeconfig", "Approved kubeconfig file, repeatable", func(s string) error {
 		if s == "" {
 			return errors.New("empty path")
@@ -75,6 +77,8 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
+		fmt.Fprintln(output, "  --config FILE              Fleet configuration (default ~/.config/okf/config.yaml)")
+		fmt.Fprintln(output, "  config COMMAND             init, add, list, remove or validate")
 		fmt.Fprintln(output, "  --kubeconfig FILE          Add a configured kubeconfig file (repeatable, in precedence order)")
 		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")
 		fmt.Fprintln(output, "  --alias NAME=FILE#CONTEXT   Label an exact file and context")
@@ -85,14 +89,27 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		fmt.Fprintln(output, "  --ascii                         Use ASCII utilization bars")
 		return nil
 	}
-	if err != nil || flags.NArg() != 0 || *nearLimit < 1 || *nearLimit > 10000 ||
+	if err != nil || *nearLimit < 1 || *nearLimit > 10000 ||
 		*warn < 1 || *critical <= *warn || *critical > 10000 {
 		return errors.New("Invalid options. Use --help for the supported flags.")
 	}
+	home, _ := os.UserHomeDir()
+	store, err := config.NewStore(*configPath, home)
+	if err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		if flags.Arg(0) == "config" {
+			return runConfig(ctx, store, flags.Args()[1:], output)
+		}
+		return errors.New("Unknown command. Use --help for the supported options.")
+	}
+	preferShell := len(paths.Files) != 0
 	if len(paths.Files)+len(paths.Directories) == 0 {
 		paths.Files = defaultSources()
+		preferShell = os.Getenv("KUBECONFIG") != ""
 	}
-	model := tui.New(ctx, app.New(paths), productName)
+	model := tui.New(ctx, app.NewWithConfig(paths, store, *configPath != "", preferShell), productName)
 	model.SetNearLimit(*nearLimit)
 	model.SetUtilizationThresholds(*warn, *critical)
 	model.SetASCII(*ascii || asciiLocale())

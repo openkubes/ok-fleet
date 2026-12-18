@@ -3,6 +3,12 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/openkubes/ok-fleet/internal/config"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
@@ -10,23 +16,61 @@ import (
 )
 
 type App struct {
-	input fleet.Inputs
-	slots chan struct{}
+	input       fleet.Inputs
+	slots       chan struct{}
+	store       *config.Store
+	required    bool
+	preferShell bool
 }
 
 func New(input fleet.Inputs) *App {
 	return &App{input: input, slots: make(chan struct{}, capacity)}
 }
 
+func NewWithConfig(input fleet.Inputs, store config.Store, required, preferShell bool) *App {
+	a := New(input)
+	a.store, a.required, a.preferShell = &store, required, preferShell
+	return a
+}
+
+func (a *App) ConfigPath() string {
+	if a.store == nil {
+		return ""
+	}
+	return a.store.Path
+}
+
 type Catalog struct {
-	registry *fleet.Registry
-	slots    chan struct{}
-	targets  map[fleet.ID]chan struct{}
-	custom   []resource.CustomKey
+	registry    *fleet.Registry
+	slots       chan struct{}
+	targets     map[fleet.ID]chan struct{}
+	custom      []resource.CustomKey
+	settings    config.Config
+	preferShell bool
 }
 
 func (a *App) Discover(ctx context.Context) (*Catalog, error) {
-	discovered, err := fleet.Scan(ctx, a.input)
+	input := a.input
+	input.Targets = slices.Clone(a.input.Targets)
+	var settings config.Config
+	if a.store != nil {
+		var err error
+		settings, err = a.store.Load()
+		if err != nil && (a.required || !errors.Is(err, os.ErrNotExist)) {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, errors.New("Fleet configuration file does not exist")
+			}
+			return nil, fmt.Errorf("Fleet configuration · %w", err)
+		}
+		for _, cluster := range settings.Clusters {
+			path, err := a.store.Resolve(cluster.Kubeconfig)
+			if err != nil {
+				return nil, fmt.Errorf("Fleet configuration · cluster %s · %w", cluster.Name, err)
+			}
+			input.Targets = append(input.Targets, fleet.TargetRef{Name: cluster.Name, File: path, Context: cluster.Context, AutoConnect: cluster.AutoConnect})
+		}
+	}
+	discovered, err := fleet.Scan(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -35,13 +79,39 @@ func (a *App) Discover(ctx context.Context) (*Catalog, error) {
 	for _, e := range entries {
 		targets[e.ID] = make(chan struct{}, 1)
 	}
-	return &Catalog{registry: discovered, slots: a.slots, targets: targets, custom: a.input.Custom}, nil
+	return &Catalog{registry: discovered, slots: a.slots, targets: targets, custom: a.input.Custom, settings: settings, preferShell: a.preferShell}, nil
 }
 
 func (c *Catalog) Search(query string) []fleet.Entry { return c.registry.Search(query) }
 func (c *Catalog) Issues() []fleet.Issue             { return c.registry.Issues() }
 
-func (c *Catalog) Active() (fleet.Entry, string) { return c.registry.Active() }
+func (c *Catalog) Active() (fleet.Entry, string) {
+	if c.preferShell || len(c.settings.Clusters) == 0 {
+		return c.registry.Active()
+	}
+	targets := c.ConfiguredTargets()
+	if c.settings.Active == "" {
+		for _, t := range targets {
+			if t.AutoConnect && t.Problem == "" {
+				return t.Entry, ""
+			}
+		}
+		return fleet.Entry{}, "No active fleet target selected. Choose a target with Enter."
+	}
+	for _, t := range targets {
+		if t.Name == c.settings.Active {
+			if t.Entry.ID.Source == "" {
+				return fleet.Entry{}, "Configured active cluster " + t.Name + " is unavailable."
+			}
+			return t.Entry, ""
+		}
+	}
+	return fleet.Entry{}, "Configured active cluster could not be resolved."
+}
+
+func (c *Catalog) ConfiguredTargets() []fleet.ConfiguredTarget { return c.registry.ConfiguredTargets() }
+
+func (c *Catalog) ConfiguredDefault() string { return c.settings.Active }
 
 type Session struct {
 	entry    fleet.Entry
@@ -59,6 +129,12 @@ func (c *Catalog) OpenSession(ctx context.Context, e fleet.Entry) (*Session, err
 	}
 	if _, ok := c.targets[e.ID]; !ok || e.Blocked != "" {
 		return nil, fleet.ErrBlocked
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	m, err := c.registry.OpenMaterial(e)
 	if err != nil {

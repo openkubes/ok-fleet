@@ -20,6 +20,10 @@ var resourceCommands = map[resource.Kind]string{
 func (m *Model) commands() []command {
 	cmds := []command{
 		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
+		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
+			m.screen, m.back, m.scroll = configuration, dashboard, 0
+			return nil
+		}},
 		{name: "Context explorer", run: func() tea.Cmd { return m.dashboardKey("c") }},
 		{name: "Toggle fullscreen", run: func() tea.Cmd { return m.dashboardKey("f") }},
 	}

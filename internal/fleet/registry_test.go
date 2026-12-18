@@ -222,3 +222,43 @@ func TestActiveContextUsesConfiguredOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestConfiguredReferenceDoesNotUseDirectoryOrShellContext(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "shell.yaml")
+	writeFixture(t, shell, configuration("https://shell.invalid", "    token: shell", shared))
+	named := filepath.Join(dir, "named.yaml")
+	writeFixture(t, named, strings.Replace(configuration("https://configured.invalid", "    token: reference", shared), "elsewhere", "shared", 1))
+	discovered := filepath.Join(dir, "unrelated.yaml")
+	writeFixture(t, discovered, strings.Replace(configuration("https://other.invalid", "    token: directory", shared), "elsewhere", "shared", 1))
+	link := filepath.Join(dir, "alias.yaml")
+	if err := os.Symlink(named, link); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Scan(t.Context(), Inputs{
+		Files: []string{shell}, Directories: []string{dir},
+		Targets: []TargetRef{
+			{Name: "named", File: named, AutoConnect: true},
+			{Name: "duplicate", File: link, Context: "shared", AutoConnect: true},
+			{Name: "mismatch", File: named, Context: "missing", AutoConnect: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := r.ConfiguredTargets()
+	if len(targets) != 3 || targets[0].Entry.ID.Context != "shared" ||
+		targets[0].Entry.DisplayName() != "named" || targets[0].Problem != "" ||
+		targets[1].Entry.ID != (ID{}) || !strings.Contains(targets[1].Problem, "already configured") ||
+		targets[2].Entry.ID != (ID{}) || !strings.Contains(targets[2].Problem, "absent") {
+		t.Fatalf("target binding failed: %+v", targets)
+	}
+	if active, _ := r.Active(); active.ID != (ID{}) {
+		t.Fatalf("fleet or directory source overrode shell resolution: %+v", active)
+	}
+	got := r.Search("shared")
+	if len(got) != 3 || !got[0].Duplicate || !got[1].Duplicate || !got[2].Duplicate {
+		t.Fatalf("per-source duplicate identity lost: %+v", got)
+	}
+}
