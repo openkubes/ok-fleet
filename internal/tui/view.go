@@ -310,7 +310,7 @@ func (m *Model) footer() string {
 	case operationScreen:
 		return m.operationFooter()
 	case topologyScreen:
-		return "Space Play/Pause   ] [ Scenario   → Step   ↑ ↓ Scroll   Esc Back   q Quit"
+		return "Space Play/Pause   ] [ Scenario   → Step   c Color/Mono   ↑ ↓ Scroll   Esc Back   q Quit"
 	case configuration:
 		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:

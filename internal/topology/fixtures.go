@@ -160,6 +160,9 @@ func RollingUpdate() Scenario {
 // other nodes with NEW pod UIDs (same owner + revision). One replacement is
 // capacity-blocked and shown pending.
 func NodeDrain() Scenario {
+	pending := Pod{UID: "web-84b-9a", Name: "web-84b-9a", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "web-84b", Revision: "r20", Phase: PhasePending, Reason: "Insufficient cpu"}
+
+	// Frame 0 — steady: three pods run on the (now cordoned) gpu-03.
 	running := ClusterView{
 		ID: cid("ok-ai"), Name: "ok-ai", Watch: WatchLive, Metrics: FeedFresh,
 		Nodes: []Node{
@@ -173,26 +176,53 @@ func NodeDrain() Scenario {
 				}},
 		},
 	}
-	drained := ClusterView{
+
+	// Frame 1 — draining: gpu-03 pods terminate; replacements (new UIDs) appear
+	// elsewhere; the capacity-blocked one is pending.
+	draining := ClusterView{
 		ID: cid("ok-ai"), Name: "ok-ai", Watch: WatchLive, Metrics: FeedFresh,
 		Nodes: []Node{
 			{Name: "gpu-01", Ready: true, CPU: Meter{Used: 6, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 21, Allocatable: 32, Unit: "GiB", State: FeedFresh},
 				Pods: []Pod{{UID: "checkout-6f2-e7", Name: "checkout-6f2-e7", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "checkout-6f2", Revision: "r13", Phase: PhaseRunning, Ready: true}}},
 			{Name: "gpu-02", Ready: true, CPU: Meter{Used: 5, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 16, Allocatable: 32, Unit: "GiB", State: FeedFresh},
 				Pods: []Pod{{UID: "infer-9d1-f2", Name: "infer-9d1-f2", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "infer-9d1", Revision: "r7", Phase: PhaseRunning, Ready: false}}},
-			{Name: "gpu-03", Ready: true, Cordoned: true, CPU: Meter{Used: 0.3, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 2, Allocatable: 32, Unit: "GiB", State: FeedFresh},
-				Pods: []Pod{{UID: "checkout-6f2-a1", Name: "checkout-6f2-a1", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "checkout-6f2", Revision: "r13", Phase: PhaseRunning, Terminating: true}}},
+			{Name: "gpu-03", Ready: true, Cordoned: true, CPU: Meter{Used: 0.8, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 4, Allocatable: 32, Unit: "GiB", State: FeedFresh},
+				Pods: []Pod{
+					{UID: "checkout-6f2-a1", Name: "checkout-6f2-a1", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "checkout-6f2", Revision: "r13", Phase: PhaseRunning, Terminating: true},
+					{UID: "infer-9d1-c4", Name: "infer-9d1-c4", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "infer-9d1", Revision: "r7", Phase: PhaseRunning, Terminating: true},
+					{UID: "web-84b-7b", Name: "web-84b-7b", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "web-84b", Revision: "r20", Phase: PhaseRunning, Terminating: true},
+				}},
 		},
-		Unscheduled: []Pod{{UID: "web-84b-9a", Name: "web-84b-9a", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "web-84b", Revision: "r20", Phase: PhasePending, Reason: "Insufficient cpu"}},
+		Unscheduled: []Pod{pending},
 		Events: []Event{
 			{At: at(2), Kind: EventTerminated, Ref: "checkout-6f2-a1", Note: "evicted from gpu-03"},
 			{At: at(3), Kind: EventScheduled, Ref: "checkout-6f2-e7", Note: "replacement on gpu-01 (owner checkout-6f2 r13)"},
 			{At: at(5), Kind: EventPending, Ref: "web-84b-9a", Note: "Insufficient cpu"},
 		},
 	}
+
+	// Frame 2 — settled: gpu-03 is empty; replacements are ready; the blocked one
+	// stays pending.
+	settled := ClusterView{
+		ID: cid("ok-ai"), Name: "ok-ai", Watch: WatchLive, Metrics: FeedFresh,
+		Nodes: []Node{
+			{Name: "gpu-01", Ready: true, CPU: Meter{Used: 6, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 21, Allocatable: 32, Unit: "GiB", State: FeedFresh},
+				Pods: []Pod{{UID: "checkout-6f2-e7", Name: "checkout-6f2-e7", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "checkout-6f2", Revision: "r13", Phase: PhaseRunning, Ready: true}}},
+			{Name: "gpu-02", Ready: true, CPU: Meter{Used: 5, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 17, Allocatable: 32, Unit: "GiB", State: FeedFresh},
+				Pods: []Pod{{UID: "infer-9d1-f2", Name: "infer-9d1-f2", Namespace: "shop", OwnerKind: "ReplicaSet", OwnerName: "infer-9d1", Revision: "r7", Phase: PhaseRunning, Ready: true}}},
+			{Name: "gpu-03", Ready: true, Cordoned: true, CPU: Meter{Used: 0.2, Allocatable: 8, Unit: "cores", State: FeedFresh}, Mem: Meter{Used: 1, Allocatable: 32, Unit: "GiB", State: FeedFresh}},
+		},
+		Unscheduled: []Pod{pending},
+		Events: []Event{
+			{At: at(8), Kind: EventReady, Ref: "checkout-6f2-e7", Note: "ready on gpu-01"},
+			{At: at(9), Kind: EventReady, Ref: "infer-9d1-f2", Note: "ready on gpu-02"},
+		},
+	}
+
 	return Scenario{Name: "node-drain", Frames: []Snapshot{
 		{Observed: at(0), Clusters: []ClusterView{running}},
-		{Observed: at(6), Clusters: []ClusterView{drained}},
+		{Observed: at(6), Clusters: []ClusterView{draining}},
+		{Observed: at(12), Clusters: []ClusterView{settled}},
 	}}
 }
 

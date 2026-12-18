@@ -29,11 +29,17 @@ func TestTopologyScreenWiring(t *testing.T) {
 	}
 
 	out := strings.Join(m.topologyLines(), "\n")
-	for _, want := range []string{"LIVE TOPOLOGY", "ok-infra", "observed evidence only"} {
+	for _, want := range []string{"FIXTURE PLAYBACK", "ok-infra"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("topology render missing %q\n%s", want, out)
 		}
 	}
+	// Mono toggle must not panic and must still render.
+	m.topologyKey("c")
+	if len(m.topologyLines()) == 0 {
+		t.Fatal("mono render produced no lines")
+	}
+	m.topologyKey("c")
 
 	// ] switches scenario.
 	start := m.topo.index

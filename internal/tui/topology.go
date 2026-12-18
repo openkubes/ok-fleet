@@ -18,6 +18,7 @@ type topologyState struct {
 	source    *topology.FixtureSource
 	snap      topology.Snapshot
 	playing   bool
+	mono      bool
 }
 
 // enterTopology opens the topology screen on the first fixture scenario.
@@ -78,6 +79,8 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		m.exitTopology()
 	case " ", "space":
 		m.topo.playing = !m.topo.playing
+	case "c":
+		m.topo.mono = !m.topo.mono
 	case "right", "l", ".":
 		m.topo.playing = false
 		m.topo.advance()
@@ -102,11 +105,25 @@ func (m *Model) topologyLines() []string {
 		return []string{"No topology source."}
 	}
 	sc := m.topo.scenario()
+	var lines []string
+	if m.width < 64 {
+		lines = m.topoPlain(sc) // monochrome-safe fallback on narrow terminals
+	} else {
+		lines = m.renderTopology(sc)
+	}
+	avail := max(1, m.panelHeight())
+	start := min(m.scroll, max(0, len(lines)-avail))
+	return lines[start:min(len(lines), start+avail)]
+}
+
+// topoPlain is the plain line fallback (narrow terminals), reusing the
+// monochrome-safe renderers in internal/topology.
+func (m *Model) topoPlain(sc topology.Scenario) []string {
 	play := "paused"
 	if m.topo.playing {
 		play = "playing"
 	}
-	status := fmt.Sprintf("scenario %s  ·  %d/%d  ·  %s  ·  observed %s",
+	status := fmt.Sprintf("FIXTURE PLAYBACK · %s · %d/%d · %s · observed %s",
 		sc.Name, m.topo.index+1, len(m.topo.scenarios), play, m.topo.snap.Observed.Format("15:04:05"))
 	head := []string{
 		m.focusTitle("LIVE TOPOLOGY · " + strings.ToUpper(sc.Name)),
@@ -114,20 +131,17 @@ func (m *Model) topologyLines() []string {
 		m.muted("fixtures · read-only · observed evidence only · no live traffic claims"),
 		"",
 	}
-	avail := max(1, m.panelHeight()-len(head))
 	var body []string
 	if len(m.topo.snap.Clusters) > 0 {
 		switch sc.Name {
 		case "timeline":
-			body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.width, avail)
+			body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.width, 0)
 		case "blue-green", "rolling-update":
-			body = topology.RenderRollout(m.topo.snap.Clusters[0], m.width, avail)
+			body = topology.RenderRollout(m.topo.snap.Clusters[0], m.width, 0)
 		}
 	}
 	if body == nil {
-		body = topology.Render(m.topo.snap, m.width, avail)
+		body = topology.Render(m.topo.snap, m.width, 0)
 	}
-	start := min(m.scroll, max(0, len(body)-avail))
-	body = body[start:min(len(body), start+avail)]
 	return append(head, body...)
 }
