@@ -104,8 +104,9 @@ func (e *clusterEngine) loop(ctx context.Context, label string, d resource.Defin
 
 		relist := false
 		for ctx.Err() == nil && !relist {
-			nrv, wst := e.client.Watch(ctx, d, "", rv, jitterSeconds(e.target.ID), func(ev string, raw json.RawMessage) {
+			nrv, wst := e.client.Watch(ctx, d, "", rv, jitterSeconds(e.target.ID), func(ev string, raw json.RawMessage) error {
 				e.apply(label, ev, raw)
+				return nil
 			})
 			rv = nrv
 			switch wst {
