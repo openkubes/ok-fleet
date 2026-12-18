@@ -98,3 +98,17 @@ ADR would drift. *Resolved:* keep ADR-002 local, add a **Conformance to ADR-Plat
 Proceed to **GPT independent review** of the updated ADR. If GPT concurs on findings and the two
 residual governance points (Events list, no SSRR), the ADR is ready for Arash's GO/NO-GO. Until
 then: no code, no policy change, no cluster access.
+
+## Addendum — GPT review outcome (2026-12-18)
+
+GPT returned **conditional approval**, concurring on the core architecture and both residual
+governance decisions (Events bounded-list-only; no SSRR/SSAR — strict GET-only). GPT raised seven
+additional findings (G1 credential/exec trust on rotation; G2 enforceable budgets, drop
+"never OOM"; G3 offline client-go compatibility spike incl. WatchList; G4 bounded Events
+pagination + local time filter + incomplete-result semantics; G5 separate connection/sync/metrics
+signals, bookmarks not guaranteed; G6 suppress conclusions on partial/restricted observations;
+G7 separate offline-implementation vs live-access approvals). I concur with all seven — none
+warranted a counter-argument — and they are **reconciled in the ADR** (see its "Reconciliation of
+GPT findings" table and §1–§6/Gate). Additional decisions recorded: informer (pending spike),
+keep metrics polling, require EndpointSlice v1, separate caches, ok-fleet-local ADR. The ADR is now
+the **final reconciled proposal** for Arash's GO/NO-GO.
