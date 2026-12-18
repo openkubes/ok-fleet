@@ -1,0 +1,31 @@
+{
+  "binary_sha256": {
+    "darwin-amd64": "f2d5249303d6e8d601d43f750217fe27d7dd2778f788f989f0cc884b5ddcfc5a",
+    "darwin-arm64": "d7ae74a6f1909ca444d8cccea0d38f30aceb8cd498bf1881238582298fd205c5",
+    "linux-amd64": "6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae",
+    "linux-arm64": "c8550366c461cc7e17b9fcd7ef7cfa4f3338fb5dfc1c1acbeda2d8b57857417d"
+  },
+  "component": "ok-fleet",
+  "go_toolchain": "go1.27.5",
+  "jira": "OK-259",
+  "missing_provenance": [],
+  "overall": "PASS",
+  "reproduced_vs_run5": "4/4 byte-identical",
+  "run": "run-6-release-engineering",
+  "run_id": "20261218T115831Z",
+  "source_commit": "0da273f38640d8e5f8cde4b9702ba36ca7209435",
+  "steps": {
+    "build": "PASS",
+    "checksums": "PASS",
+    "deb-via-nfpm": "BUILDER",
+    "govulncheck": "PASS(no findings, pinned DB)",
+    "install-qualify-linux-amd64": "PASS",
+    "package": "PASS",
+    "reproduce-digests": "PASS(4/4)",
+    "rpm-via-nfpm": "BUILDER",
+    "sbom": "REUSED-RUN5(identical-subjects)",
+    "third-party-notices": "PASS(54/54)"
+  },
+  "toolchain_source": "golang/go@f5502b774a978526436e7e00b1ddcdd37467d183 (from source, 1.24.7 bootstrap)",
+  "version": "0.0.0-0da273f"
+}

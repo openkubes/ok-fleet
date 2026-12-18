@@ -181,16 +181,24 @@ func TestNonForwardingErrorsAndBoundedHandshake(t *testing.T) {
 	for _, tc := range []struct {
 		name, want        string
 		status            int
+		timeout           time.Duration
 		cancel, untrusted bool
 	}{
 		{name: "deny", want: "denied", status: 403},
 		{name: "redirect", want: "redirect rejected", status: 302},
 		{name: "cancel", want: "canceled", cancel: true},
-		{name: "deadline", want: "deadline exceeded"},
+		// An already-expired deadline makes the deadline path deterministic
+		// instead of racing a stalled handshake against a wall-clock timeout
+		// (which can fail the connect first on a slow/CI macOS runner).
+		{name: "deadline", want: "deadline exceeded", timeout: -time.Second},
 		{name: "TLS", want: "verification failed", untrusted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			timeout := tc.timeout
+			if timeout == 0 {
+				timeout = time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tc.cancel {

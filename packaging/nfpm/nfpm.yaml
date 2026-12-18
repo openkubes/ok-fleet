@@ -1,0 +1,52 @@
+# nfpm configuration for OK Fleet DEB and RPM packages.
+#
+# nfpm PACKAGES AN ALREADY-BUILT BINARY — it never compiles. This preserves the
+# single-source-of-truth guarantee: the exact same qualified binary produced by
+# scripts/release/build.sh is placed into the .deb and .rpm, byte-for-byte, as
+# into the tarball and Homebrew bottle. No GoReleaser build step is involved
+# (see docs/release/DISTRIBUTION.md for the GoReleaser-vs-nfpm evaluation).
+#
+# Invoked per arch by scripts/release/packages.sh:
+#   OKF_ARCH=amd64 OKF_BIN=out/bin/linux-amd64/okf OKF_VERSION=... \
+#     nfpm package -f nfpm.yaml -p deb -t out/packages/
+#   (repeat with -p rpm, and with OKF_ARCH=arm64 / linux-arm64)
+#
+# Signing is a SEPARATE, owner-gated step (GPG key = owner action):
+#   DEB: dpkg-sig --sign builder  or  debsign
+#   RPM: rpm --addsign  (or nfpm's built-in rpm.signature with an owner key)
+# nfpm never creates or embeds a signing identity here.
+
+name: "okf"
+arch: "${OKF_ARCH}"
+platform: "linux"
+version: "${OKF_VERSION}"
+version_schema: "none"
+section: "utils"
+priority: "optional"
+maintainer: "Clouds Sky GmbH <info@cloudssky.com>"
+description: |
+  OK Fleet — One Terminal. Any Cluster.
+  Standalone fleet-native Kubernetes terminal. Independent of the OpenKubes
+  Runtime. Reads existing kubeconfig contexts read-only.
+vendor: "Clouds Sky GmbH"
+homepage: "https://github.com/openkubes/ok-fleet"
+license: "Apache-2.0"
+
+contents:
+  - src: "${OKF_BIN}"
+    dst: "/usr/bin/okf"
+    file_info:
+      mode: 0755
+  - src: "./LICENSE"
+    dst: "/usr/share/doc/okf/LICENSE"
+  - src: "./NOTICE"
+    dst: "/usr/share/doc/okf/NOTICE"
+  - src: "./THIRD-PARTY-NOTICES.md"
+    dst: "/usr/share/doc/okf/THIRD-PARTY-NOTICES.md"
+
+# Reproducibility: nfpm honours SOURCE_DATE_EPOCH for deterministic package
+# metadata. The release pipeline exports it (commit time) before packaging.
+rpm:
+  compression: "gzip"
+deb:
+  compression: "gzip"

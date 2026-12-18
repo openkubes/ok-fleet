@@ -1,0 +1,137 @@
+# Gated Run 6 release workflow. PREPARED, NOT ARMED.
+#
+#   * manual dispatch only; `release` environment restricted to `main`.
+#   * NO reviewer approval gate is assumed (unavailable on this plan). Authorization
+#     is EXPLICIT and in-workflow: the sign job runs ONLY when dispatched with
+#     authorize_signing=true. A default dispatch builds, scans, packages and
+#     checksums — and writes NOTHING to Sigstore/Rekor and publishes nothing.
+#   * least privilege: build job is contents:read; the sign job holds the
+#     id-token/attestations scopes; NO job has contents:write, NO publish step;
+#   * every action pinned by commit SHA; toolchain pinned via go.mod (go1.27.5);
+#   * KEYLESS signing only — GitHub OIDC → Sigstore/cosign over SHA256SUMS, plus
+#     build-provenance attestation. No keys, no KMS, no signing infrastructure.
+#
+# macOS Developer ID signing + notarization is NOT done here (it needs the owner's
+# Apple credentials and changes the darwin bytes). When it is used, run it first on
+# the owner's mac (scripts/release/macos-sign.sh), then produce the FINAL SHA256SUMS
+# and cosign signature with scripts/release/sign.sh — so the signature never covers
+# stale bytes. See docs/release/OWNER-ACTIONS.md.
+name: okf release (gated)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version/tag to build (e.g. v0.1.0)"
+        required: true
+      source_sha:
+        description: "Approved source commit SHA to build"
+        required: true
+      apple_signed:
+        description: "true ONLY after macOS Developer ID signing + notarization of the darwin binaries (re-run to finalize)"
+        required: false
+        default: "false"
+      authorize_signing:
+        description: "EXPLICIT owner authorization. true = produce the Sigstore attestation + keyless cosign signature (writes to the PUBLIC Rekor log). false (default) = build/scan/package/checksum only, no Sigstore writes, no publication."
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.inputs.source_sha }}
+          persist-credentials: false
+      - name: Guard — refuse anything but the approved SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.event.inputs.source_sha }}" \
+            || { echo "checked-out SHA does not match approved source_sha"; exit 1; }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod   # pins go1.27.5, verified via Go checksum DB
+      - run: go mod download
+      - name: Reproducible build (4 targets)
+        run: sh scripts/release/build.sh out/release
+      - name: SBOM per target
+        run: sh scripts/release/sbom.sh out/release/bin out/release/sbom
+      - name: Vulnerability scan (live DB)
+        run: sh scripts/release/vulncheck.sh out/release/bin out/vuln
+      - name: Package archives
+        run: |
+          python3 scripts/release/package.py --binaries out/release/bin \
+            --output out/release/archives --version "${{ github.event.inputs.version }}" \
+            --commit "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" \
+            --docs LICENSE NOTICE THIRD-PARTY-NOTICES.md
+      - name: DEB/RPM via nfpm (amd64 + arm64)
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
+          sh scripts/release/packages.sh out/release/bin out/release/packages "${{ github.event.inputs.version }}"
+      - name: Checksums (SHA256SUMS last, covers archives/bin/sbom/packages)
+        run: sh scripts/release/checksums.sh out/release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: okf-release-candidate
+          path: |
+            out/release/**
+            out/vuln/**
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    # EXPLICIT owner authorization gate (there is no reviewer gate on this plan).
+    if: ${{ github.event.inputs.authorize_signing == 'true' }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write        # OIDC for keyless cosign + attestation
+      attestations: write    # GitHub build-provenance attestation
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        with:
+          name: okf-release-candidate
+          path: candidate
+      # Sequence: any macOS Developer ID signing + notarization of the darwin
+      # binaries happens BEFORE this job (apple_signed=true with the signed darwin
+      # archives substituted into the candidate). The FINAL SHA256SUMS is then
+      # regenerated here and signed — so the signature never covers stale bytes.
+      # With apple_signed=false this signs the interim release (darwin ad-hoc),
+      # to be re-run once Apple membership is active.
+      - name: Finalize manifest over the (final) artifacts
+        run: sh scripts/release/checksums.sh candidate/release
+      - name: Build-provenance attestation for archives + packages
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2
+        with:
+          subject-path: |
+            candidate/release/archives/*.tar.gz
+            candidate/release/packages/*
+      - uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+      - name: Keyless cosign signature over the final SHA256SUMS
+        env:
+          COSIGN_YES: "true"
+        run: |
+          cd candidate/release
+          cosign sign-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: okf-signed-manifest
+          path: candidate/release/SHA256SUMS.sigstore.json
+          if-no-files-found: error
+      # NO publish/release step. Publication is an explicit owner action after
+      # Developer-ID signing (if used) and owner authorization.

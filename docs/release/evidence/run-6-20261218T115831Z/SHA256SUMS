@@ -1,0 +1,12 @@
+320d65ba25d86abff65af017964d0965063f688aaf4b32795b5cd50e9e23f207  archives/okf-0.0.0-0da273f-darwin-amd64.tar.gz
+3265771c17c69a01e18554b017e310c9093e2413041960d1bdcd6048342ce3ee  archives/okf-0.0.0-0da273f-darwin-arm64.tar.gz
+5296e044ba54938dec708975b750dc4cc5b10d616f762e5bde63ee848f542373  archives/okf-0.0.0-0da273f-linux-amd64.tar.gz
+108f66a5d7004d5c1e7eb88a3ef6d34a649a6ccadf45e27190506569631e5c40  archives/okf-0.0.0-0da273f-linux-arm64.tar.gz
+f2d5249303d6e8d601d43f750217fe27d7dd2778f788f989f0cc884b5ddcfc5a  bin/darwin-amd64/okf
+d7ae74a6f1909ca444d8cccea0d38f30aceb8cd498bf1881238582298fd205c5  bin/darwin-arm64/okf
+6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae  bin/linux-amd64/okf
+c8550366c461cc7e17b9fcd7ef7cfa4f3338fb5dfc1c1acbeda2d8b57857417d  bin/linux-arm64/okf
+b9556bdf8872aa3b625c4dcbac7d5cda16fbe14f349e6517cfa0f7fded1cd161  sbom/okf-darwin-amd64.cdx.json
+db03079a6e8a1e85d13f15b0f491260d4fe7151bbcb87cf9e334f971ad8353de  sbom/okf-darwin-arm64.cdx.json
+11deda97b2e8ef13d6dcc10bdd517406bd1097b195055a623ba29eb497fbe21c  sbom/okf-linux-amd64.cdx.json
+773d23d3fa225f2c9d38789be3e68c9ce02446d2209f8ed75d8b73bc1ce5d8c9  sbom/okf-linux-arm64.cdx.json
