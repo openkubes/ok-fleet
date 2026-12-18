@@ -171,17 +171,26 @@ func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncStat
 	}
 	sort.Slice(unsched, func(i, j int) bool { return unsched[i].UID < unsched[j].UID })
 
-	names := make([]string, 0, len(nodes))
+	// Emit the union of observed nodes and nodes referenced by pods, so a pod on
+	// a not-yet-observed node is never silently dropped.
+	nameSet := make(map[string]bool, len(nodes)+len(byNode))
 	for n := range nodes {
+		nameSet[n] = true
+	}
+	for n := range byNode {
+		nameSet[n] = true
+	}
+	names := make([]string, 0, len(nameSet))
+	for n := range nameSet {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		rec := nodes[n]
-		cv.Nodes = append(cv.Nodes, Node{
-			Name: rec.name, Roles: rec.roles, Ready: rec.ready, Cordoned: rec.cordoned,
-			CPU: Meter{State: FeedAbsent}, Mem: Meter{State: FeedAbsent}, Pods: byNode[rec.name],
-		})
+		node := Node{Name: n, CPU: Meter{State: FeedAbsent}, Mem: Meter{State: FeedAbsent}, Pods: byNode[n]}
+		if rec, known := nodes[n]; known {
+			node.Roles, node.Ready, node.Cordoned = rec.roles, rec.ready, rec.cordoned
+		}
+		cv.Nodes = append(cv.Nodes, node)
 	}
 	cv.Unscheduled = unsched
 	return cv
