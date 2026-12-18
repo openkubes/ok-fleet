@@ -590,6 +590,8 @@ def capture(args, home, api):
             terminal.wait("Fleet overview", "1 monitored")
             terminal.send(b"\r")
             terminal.wait("Target health", reason)
+            if target == "partial":
+                assert "? partial RBAC" in terminal.text()
             assert all(p.startswith("/"+target+"/") for _, p, _ in api.requests), api.requests
             terminal.capture(args.output, f"{21 if target == 'partial' else 22}-{target}-reason", args.font)
             if target == "partial":
@@ -711,6 +713,12 @@ def capture_configured_fleet(args, home, api):
         terminal.wait("Fleet configuration", "Default active  ok-infra", "5 configured clusters",
                       "ok-mgmt", "Monitored", "Timed out", "manual")
         terminal.capture(args.output, "28-configured-fleet-view", args.font)
+        terminal.send(b"\x1b")
+        terminal.wait("Fleet overview", "Healthy · Complete", "× ok-mgmt Timed out")
+        sidebar = [line.partition(" │ ")[0].strip() for line in terminal.text().splitlines() if " │ " in line]
+        assert "› ✓ ok-infra" in sidebar and "✓ ok-ai" in sidebar and "✓ ok-shared" in sidebar, sidebar
+        assert sum("Complete" in line for line in sidebar) == 1, sidebar
+        terminal.capture(args.output, "30-compact-fleet-sidebar", args.font)
     finally:
         terminal.close()
 

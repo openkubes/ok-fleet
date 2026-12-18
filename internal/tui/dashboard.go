@@ -12,7 +12,6 @@ import (
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/kube"
 	"github.com/openkubes/ok-fleet/internal/metrics"
-	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
 func (m *Model) targetName(e fleet.Entry) string {
@@ -131,63 +130,6 @@ func (m *Model) dashboardLines() []string {
 		lines = append(lines, l+strings.Repeat(" ", leftWidth-ansi.StringWidth(l))+m.muted(" │ ")+r)
 	}
 	return lines
-}
-
-func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
-	title := m.muted("FLEET")
-	if m.sidebarFocused() {
-		title = m.accent("▶ FLEET")
-	}
-	out := []string{title}
-	count := max(1, (height-1)/3)
-	start, end := selectedRange(m.active, len(m.fleetRows), count)
-	for i := start; i < end; i++ {
-		e := m.fleetRows[i]
-		name := safe(m.targetName(e))
-		prefix := "  "
-		if i == m.active {
-			prefix = "› "
-			name = m.accent(name)
-		}
-		s, monitored := m.monitor.Status(e.ID)
-		status, reason := m.unmonitoredStatus(e), "Discovered"
-		tone := resource.Neutral
-		if monitored {
-			snapshot := s.Latest
-			coverage := snapshot.Coverage(now)
-			if snapshot.Observed.IsZero() {
-				status, reason = connection(s), "Monitored"
-			} else {
-				health := snapshot.Health(now)
-				status, reason = string(health), string(coverage)
-				switch health {
-				case app.Healthy:
-					tone = resource.Healthy
-				case app.Degraded:
-					tone = resource.Degraded
-				default:
-					tone = resource.Pending
-				}
-				if coverage == app.CoverageUnchecked {
-					status, reason, tone = connection(s), snapshot.ConnectionReason(), resource.Failed
-				} else if i == m.active {
-					reason = snapshot.Reason(now)
-					label := status + " · " + string(coverage)
-					compact := status + "/" + string(coverage)
-					switch {
-					case ansi.StringWidth(label)+2 <= width:
-						status = label
-					case ansi.StringWidth(compact)+2 <= width:
-						status = compact
-					default:
-						reason = string(coverage) + " · " + reason
-					}
-				}
-			}
-		}
-		out = append(out, fit(prefix+name, width), "  "+m.conditionStyle(tone, safe(status)), m.muted(fit("  "+reason, width)))
-	}
-	return out
 }
 
 func selectedRange(active, length, count int) (int, int) {
