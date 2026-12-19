@@ -33,15 +33,19 @@ cluster reads, no new RBAC.
 `kubevirt://<name>` is joined with the one VM of that name in the fleet — its
 status, host and host readiness; two VMs of that name → "ambiguous", never
 guessed), `node-cordoned`, `host-pressure` (fresh ≥ 90 %), `pod-failing`
-(grouped per workload), `pod-unschedulable` (citing fully allocated GPU
-resources as possibly related), `workload-unavailable`, `service-no-endpoints`
-(only when fully synced), `vm-error`, `vm-not-running` (run strategy Always, no
-instance; Halted VMs are not findings), `vm-guest-memory-high`, `gpu-exhausted`,
-`gpu-unhealthy`.
+(grouped per workload; crash loop, image pull, container create/config/run
+errors, or Failed — not evicted Pods or finished Job Pods), `pod-unschedulable`
+(only Pods the scheduler rejected; citing fully allocated GPU resources as
+possibly related), `workload-unavailable`, `service-no-endpoints` (info: ok2
+cannot tell an outage from a workload scaled to zero; only when fully synced),
+`vm-error` (not `Unknown` or `WaitingForReceiver`), `vm-not-running` (run
+strategy Always, no instance, complete VM inventory only; Halted VMs are not
+findings), `vm-guest-memory-high`, `gpu-exhausted` and `gpu-unhealthy` (one
+finding per resource or GPU).
 
 Missing telemetry is **coverage**, never health: disconnected/syncing clusters,
 restricted or partial reads, absent/stale node metrics, KubeVirt restricted or
-unavailable, absent guest metrics, absent DCGM — each listed per cluster; stale
+unavailable, a partial VM inventory, absent guest metrics, absent DCGM — each listed per cluster; stale
 values never raise findings.
 
 ## AI providers (`--ai-provider`, default `none`)

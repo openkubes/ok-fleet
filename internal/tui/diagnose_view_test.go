@@ -175,3 +175,39 @@ func TestDiagnoseCommandTitleAndBranding(t *testing.T) {
 		t.Fatal("palette lists :diagnose")
 	}
 }
+
+func TestLateAnswersAfterReopeningAreIgnoredAndVanishedPreviewsDoNotSend(t *testing.T) {
+	p := &fakeAI{answer: "first [E1]"}
+	m := diagModel(t, p)
+	m.topologyKey("enter")
+	m.topologyKey("a")
+	late := m.topologyKey("enter") // request 1 in flight
+	// Reopen :diagnose (a new view state) and start a second request.
+	m.enterLiveTopology(topology.NewFixtureSource(topology.Scenario{Name: "diag", Frames: []topology.Snapshot{diagFleet()}}))
+	m.topo.diag, m.topo.table = true, true
+	m.syncLive()
+	m.topologyKey("down")
+	m.topologyKey("enter")
+	m.topologyKey("a")
+	p.answer = "second [E1]"
+	current := m.topologyKey("enter")
+	m.Update(late()) // the first request's answer arrives late
+	if m.topo.ai.stage != aiWaiting {
+		t.Fatal("a late answer of another request must not be shown")
+	}
+	m.Update(current())
+	if d := plain(m, 200, 200); !strings.Contains(d, "second [E1]") || !strings.Contains(d, "Evidence as sent") {
+		t.Fatalf("current answer with its evidence\n%s", d)
+	}
+
+	// A preview whose finding vanished is not sent by Enter.
+	m2 := diagModel(t, p)
+	m2.topologyKey("enter")
+	m2.topologyKey("a")
+	m2.topo.sel.name = "vanished"
+	m2.topo.ai.key = m2.topo.sel
+	sent := len(p.sent)
+	if cmd := m2.topologyKey("enter"); cmd != nil || len(p.sent) != sent {
+		t.Fatal("Enter must not send a preview that is no longer shown")
+	}
+}

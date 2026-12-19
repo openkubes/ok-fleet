@@ -66,6 +66,7 @@ type Model struct {
 	gpuTrusted        []string // namespaces explicitly trusted for GPU exporters
 	aiProvider        ai.Provider
 	aiShare           ai.Level
+	aiSeq             int // AI request counter for the whole session
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool

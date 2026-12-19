@@ -205,3 +205,21 @@ func TestAnthropicRequestShapeRefusalAndErrors(t *testing.T) {
 		t.Fatalf("http error: %v", err)
 	}
 }
+
+func TestClusterSubjectsShareTheClusterPseudonymSpace(t *testing.T) {
+	a := diagnose.Ref{Kind: "Node", Cluster: "prod-a", Name: "n1"}
+	clusterB := diagnose.Ref{Kind: "Cluster", Cluster: "prod-b", Name: "prod-b"}
+	r := diagnose.Report{Findings: []diagnose.Finding{
+		{ID: "F1", Rule: "node-not-ready", Subject: a, Facts: []diagnose.Fact{{ID: "E1", Subject: a, Key: "Ready", Value: "false"}}},
+		{ID: "F2", Rule: "pod-unschedulable", Subject: diagnose.Ref{Kind: "Workload", Cluster: "prod-b", Namespace: "x", Name: "y"},
+			Facts: []diagnose.Fact{{ID: "E2", Subject: clusterB, Key: "fully allocated GPU resources", Value: "1"}}},
+	}}
+	b, p := Build(r, nil, Findings)
+	js := b.JSON()
+	if !strings.Contains(js, `"subject": "Cluster cluster-2"`) || strings.Contains(js, "prod-") {
+		t.Fatalf("bundle:\n%s", js)
+	}
+	if p.Reveal("cluster-1 cluster-2") != "prod-a prod-b" {
+		t.Fatalf("reveal = %q", p.Reveal("cluster-1 cluster-2"))
+	}
+}

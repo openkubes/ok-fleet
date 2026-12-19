@@ -57,6 +57,7 @@ type Finding struct {
 	Rule     string
 	Severity Severity
 	Subject  Ref
+	Detail   string // distinguishes several findings of one rule on one subject (never shared)
 	Summary  string // human text with real names; never shared
 	Facts    []Fact
 	Related  []Ref
@@ -138,7 +139,8 @@ func Analyze(snap topology.Snapshot) Report {
 		b.cluster(c, vms)
 	}
 	slices.SortStableFunc(b.r.Findings, func(x, y Finding) int {
-		return cmp.Or(cmp.Compare(x.Severity, y.Severity), cmp.Compare(x.Subject.Cluster, y.Subject.Cluster), cmp.Compare(x.Subject.String(), y.Subject.String()))
+		return cmp.Or(cmp.Compare(x.Severity, y.Severity), cmp.Compare(x.Subject.Cluster, y.Subject.Cluster), cmp.Compare(x.Subject.String(), y.Subject.String()),
+			cmp.Compare(x.Rule, y.Rule), cmp.Compare(x.Detail, y.Detail))
 	})
 	n := 0
 	for i := range b.r.Findings { // display-order IDs after sorting
@@ -204,6 +206,9 @@ func (b *builder) cluster(c topology.ClusterView, vms map[string][]vmAt) {
 	case topology.KubeVirtRestricted, topology.KubeVirtUnavailable, topology.KubeVirtSyncing:
 		b.gap(c, "virtual machines", strings.ToLower(string(c.KubeVirt)), c.KubeVirtNote)
 	case topology.KubeVirtLive:
+		if c.KubeVirtNote != "" {
+			b.gap(c, "virtual machine inventory", "partial", c.KubeVirtNote)
+		}
 		if c.Guest != topology.FeedFresh {
 			b.gap(c, "VM guest utilization", feed(c.Guest), c.GuestNote)
 		}
@@ -230,9 +235,10 @@ func (b *builder) cluster(c topology.ClusterView, vms map[string][]vmAt) {
 	if c.Sync == topology.SyncSynced && c.Watch == topology.WatchLive {
 		for _, svc := range c.Services {
 			if len(svc.Selector) > 0 && svc.ReadyEndpoints() == 0 {
+				// Info: ok2 cannot tell an outage from a workload scaled to zero on purpose.
 				s := ref(c, "Service", svc.Namespace, svc.Name)
-				b.add(Finding{Rule: "service-no-endpoints", Severity: Warning, Subject: s,
-					Summary: fmt.Sprintf("Service %s/%s has no ready endpoints", svc.Namespace, svc.Name),
+				b.add(Finding{Rule: "service-no-endpoints", Severity: Info, Subject: s,
+					Summary: fmt.Sprintf("Service %s/%s has no ready endpoints (expected if its workload is scaled to zero)", svc.Namespace, svc.Name),
 					Facts: []Fact{b.fact(s, "ready endpoints", "0", "EndpointSlices", ""),
 						b.fact(s, "endpoints", fmt.Sprint(len(svc.Endpoints)), "EndpointSlices", "")},
 					Next: []string{cmdPrefix(s) + " -n " + svc.Namespace + " describe service " + svc.Name,
@@ -241,7 +247,7 @@ func (b *builder) cluster(c topology.ClusterView, vms map[string][]vmAt) {
 		}
 	}
 	for _, v := range c.VMs {
-		b.vm(c, v)
+		b.vm(c, v, c.KubeVirtNote == "")
 	}
 	for _, h := range c.GPUHosts {
 		b.gpu(c, h)
@@ -301,7 +307,13 @@ func (b *builder) node(c topology.ClusterView, n topology.Node, vms map[string][
 }
 
 var failing = map[string]bool{"CrashLoopBackOff": true, "ImagePullBackOff": true, "ErrImagePull": true,
-	"CreateContainerConfigError": true, "CreateContainerError": true, "InvalidImageName": true}
+	"CreateContainerConfigError": true, "CreateContainerError": true, "InvalidImageName": true, "RunContainerError": true}
+
+// failedPod is a Failed Pod that indicates a problem: evicted Pods and finished
+// Job Pods are left behind by design.
+func failedPod(p topology.Pod) bool {
+	return p.Phase == topology.PhaseFailed && p.Reason != "Evicted" && p.OwnerKind != "Job"
+}
 
 func owner(p topology.Pod) string {
 	if p.OwnerName != "" {
@@ -349,7 +361,7 @@ func (b *builder) pods(c topology.ClusterView) {
 		return strings.Join(parts, ", ")
 	}
 	for _, g := range collect(placed, func(p topology.Pod) bool {
-		return !p.Terminating && (failing[p.Reason] || p.Phase == topology.PhaseFailed)
+		return !p.Terminating && (failing[p.Reason] || failedPod(p))
 	}) {
 		s := ref(c, "Workload", g.ns, g.owner)
 		b.add(Finding{Rule: "pod-failing", Severity: Warning, Subject: s,
@@ -367,7 +379,9 @@ func (b *builder) pods(c topology.ClusterView) {
 			}
 		}
 	}
-	for _, g := range collect(c.Unscheduled, func(p topology.Pod) bool { return !p.Terminating }) {
+	// Only Pods the scheduler has rejected (PodScheduled reason Unschedulable),
+	// not Pods still waiting for their first scheduling attempt.
+	for _, g := range collect(c.Unscheduled, func(p topology.Pod) bool { return !p.Terminating && p.Reason == "Unschedulable" }) {
 		s := ref(c, "Workload", g.ns, g.owner)
 		f := Finding{Rule: "pod-unschedulable", Severity: Warning, Subject: s,
 			Summary: fmt.Sprintf("%d Pod(s) of %s/%s pending without a node: %s", len(g.pods), g.ns, g.owner, reasons(g)),
@@ -390,9 +404,10 @@ func firstOr(s, fallback string) string {
 
 var vmOK = map[string]bool{"Running": true, "Stopped": true, "Starting": true, "Provisioning": true, "Migrating": true,
 	"Paused": true, "Stopping": true, "Terminating": true, "WaitingForVolumeBinding": true, "Scheduling": true, "Scheduled": true,
-	"Pending": true, "Succeeded": true}
+	"Pending": true, "Succeeded": true, "WaitingForReceiver": true, "Unknown": true}
 
-func (b *builder) vm(c topology.ClusterView, v topology.VM) {
+// vm judges one VM; inventory-based rules need a complete VM inventory.
+func (b *builder) vm(c topology.ClusterView, v topology.VM, complete bool) {
 	s := ref(c, "VirtualMachine", v.Namespace, v.Name)
 	next := []string{cmdPrefix(s) + " -n " + v.Namespace + " describe vm " + v.Name}
 	switch {
@@ -400,7 +415,7 @@ func (b *builder) vm(c topology.ClusterView, v topology.VM) {
 		f := Finding{Rule: "vm-error", Severity: Critical, Subject: s, Summary: fmt.Sprintf("VM %s/%s: %s", v.Namespace, v.Name, v.Status),
 			Facts: []Fact{b.fact(s, "status", v.Status, "KubeVirt", "")}, Next: next}
 		b.add(f)
-	case v.RunStrategy == "Always" && v.VMIUID == "" && v.Status != "Starting" && v.Status != "Provisioning":
+	case complete && v.RunStrategy == "Always" && v.VMIUID == "" && v.Status != "Starting" && v.Status != "Provisioning":
 		b.add(Finding{Rule: "vm-not-running", Severity: Warning, Subject: s, Summary: fmt.Sprintf("VM %s/%s should run but has no instance (%s)", v.Namespace, v.Name, v.Status),
 			Facts: []Fact{b.fact(s, "run strategy", v.RunStrategy, "KubeVirt", ""), b.fact(s, "status", v.Status, "KubeVirt", "")}, Next: next})
 	}
@@ -420,7 +435,7 @@ func (b *builder) gpu(c topology.ClusterView, h topology.GPUHost) {
 			if r.Allocated > r.Allocatable {
 				sev = Warning
 			}
-			b.add(Finding{Rule: "gpu-exhausted", Severity: sev, Subject: s,
+			b.add(Finding{Rule: "gpu-exhausted", Severity: sev, Subject: s, Detail: r.Name,
 				Summary: fmt.Sprintf("%s on %s fully allocated (%d/%d)", r.Name, h.Node, r.Allocated, r.Allocatable),
 				Facts: []Fact{b.fact(s, "resource kind", string(r.Kind), "node status", ""),
 					b.fact(s, "allocated", fmt.Sprint(r.Allocated), "Pod requests", ""),
@@ -430,12 +445,12 @@ func (b *builder) gpu(c topology.ClusterView, h topology.GPUHost) {
 	}
 	for _, g := range h.GPUs {
 		if g.Healthy == "no" {
-			b.add(Finding{Rule: "gpu-unhealthy", Severity: Critical, Subject: s, Summary: fmt.Sprintf("GPU %s on %s reported unhealthy", g.UUID, h.Node),
+			b.add(Finding{Rule: "gpu-unhealthy", Severity: Critical, Subject: s, Detail: g.UUID, Summary: fmt.Sprintf("GPU %s on %s reported unhealthy", g.UUID, h.Node),
 				Facts: []Fact{b.fact(s, "GPU healthy", "false", "HAMi register", "")}, Next: []string{describe}})
 		}
 	}
 	if h.Unverified > 0 {
-		b.add(Finding{Rule: "gpu-unhealthy", Severity: Warning, Subject: s, Summary: fmt.Sprintf("%d GPU allocation(s) on %s name unregistered GPUs", h.Unverified, h.Node),
+		b.add(Finding{Rule: "gpu-unhealthy", Severity: Warning, Subject: s, Detail: "unverified", Summary: fmt.Sprintf("%d GPU allocation(s) on %s name unregistered GPUs", h.Unverified, h.Node),
 			Facts: []Fact{b.fact(s, "unverified HAMi allocations", fmt.Sprint(h.Unverified), "HAMi annotations", "")}, Next: []string{describe}})
 	}
 }

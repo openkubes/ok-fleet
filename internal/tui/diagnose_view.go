@@ -78,7 +78,7 @@ func (m *Model) launchDiagnose() tea.Cmd {
 }
 
 func findingKey(f diagnose.Finding) groupKey {
-	return groupKey{ns: diagItem, name: f.Rule + "|" + f.Subject.Cluster + "|" + f.Subject.String()}
+	return groupKey{ns: diagItem, name: f.Rule + "|" + f.Subject.Cluster + "|" + f.Subject.String() + "|" + f.Detail}
 }
 
 func (m *Model) diagReport() diagnose.Report { return diagnose.Analyze(m.topo.snap) }
@@ -307,6 +307,12 @@ func (m *Model) diagDetailLines() []string {
 		for _, l := range wrapTo(safe(a.answer), width) {
 			out = append(out, l)
 		}
+		out = append(out, "", t.style("muted").Render("Evidence as sent (the IDs the answer cites):"))
+		for _, bf := range a.bundle.Findings {
+			for _, e := range bf.Evidence {
+				out = append(out, t.style("muted").Render(fit(safe(fmt.Sprintf("  %s  %s = %s  (%s)", e.ID, e.Key, e.Value, a.names.Reveal(e.Subject))), width)))
+			}
+		}
 	}
 	return out
 }
@@ -317,7 +323,12 @@ func (m *Model) diagDetailKey(k string) tea.Cmd {
 	if a.stage == aiPreview && a.key == m.topo.sel {
 		switch k {
 		case "enter":
-			a.stage, a.seq = aiWaiting, a.seq+1
+			if _, _, ok := m.findFinding(m.topo.sel); !ok { // the preview is no longer on screen
+				a.stage = aiIdle
+				return nil
+			}
+			m.aiSeq++ // never resets, so a late answer can never match another request
+			a.stage, a.seq = aiWaiting, m.aiSeq
 			m.scroll = 0
 			return m.askAI(a.seq, a.bundle)
 		case "esc":

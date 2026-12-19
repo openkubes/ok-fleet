@@ -195,3 +195,44 @@ func TestFactsCarryNoNames(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewFixesRuleFalsePositivesAndUniqueness(t *testing.T) {
+	c := healthy("a")
+	c.Nodes[0].Pods = append(c.Nodes[0].Pods,
+		topology.Pod{UID: "e", Name: "old-1", Namespace: "app", OwnerKind: "ReplicaSet", OwnerName: "old-x", Phase: topology.PhaseFailed, Reason: "Evicted"},
+		topology.Pod{UID: "j", Name: "job-1", Namespace: "app", OwnerKind: "Job", OwnerName: "nightly", Phase: topology.PhaseFailed},
+		topology.Pod{UID: "r", Name: "run-1", Namespace: "app", OwnerKind: "ReplicaSet", OwnerName: "run-x", Phase: topology.PhasePending, Reason: "RunContainerError"})
+	c.Unscheduled = []topology.Pod{{UID: "w", Name: "new-1", Namespace: "app", OwnerKind: "ReplicaSet", OwnerName: "new-x", Phase: topology.PhasePending}}
+	c.Services = append(c.Services, topology.Service{Namespace: "app", Name: "idle", Selector: map[string]string{"app": "idle"}})
+	c.KubeVirt, c.KubeVirtNote, c.Guest = topology.KubeVirtLive, "VM inventory partial (budget)", topology.FeedFresh
+	c.VMs = []topology.VM{{Namespace: "v", Name: "maybe", Status: "Stopped", RunStrategy: "Always"}, {Namespace: "v", Name: "fresh", Status: "Unknown", RunStrategy: "Always"}}
+	c.GPUHosts = []topology.GPUHost{{Node: "g", Unverified: 1,
+		Resources: []topology.GPUResource{{Name: "nvidia.com/gpu", Allocatable: 1, Allocated: 1}, {Name: "nvidia.com/mig-1g.10gb", Allocatable: 2, Allocated: 2}},
+		GPUs:      []topology.PhysicalGPU{{UUID: "GPU-1", Healthy: "no"}, {UUID: "GPU-2", Healthy: "no"}}}}
+	c.DCGM = topology.FeedFresh
+	r := Analyze(topology.Snapshot{Clusters: []topology.ClusterView{c}})
+	count := map[string]int{}
+	seen := map[string]bool{}
+	for _, f := range r.Findings {
+		count[f.Rule]++
+		k := f.Rule + "|" + f.Subject.String() + "|" + f.Detail
+		if seen[k] {
+			t.Fatalf("findings must be distinguishable: %s", k)
+		}
+		seen[k] = true
+		if f.Rule == "service-no-endpoints" && f.Severity != Info {
+			t.Fatal("a Service without endpoints may be scaled to zero on purpose: info")
+		}
+	}
+	if count["pod-failing"] != 1 || count["pod-unschedulable"] != 0 || count["vm-not-running"] != 0 || count["vm-error"] != 0 ||
+		count["gpu-exhausted"] != 2 || count["gpu-unhealthy"] != 3 {
+		t.Fatalf("counts = %v", count)
+	}
+	gap := false
+	for _, g := range r.Coverage {
+		gap = gap || g.Area == "virtual machine inventory" && g.State == "partial"
+	}
+	if !gap {
+		t.Fatal("a partial VM inventory is a coverage gap")
+	}
+}

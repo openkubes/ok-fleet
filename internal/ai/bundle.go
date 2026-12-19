@@ -77,17 +77,21 @@ func (p *Pseudonyms) name(kind, real string) string {
 	if p.level == Names || real == "" {
 		return real
 	}
-	key := kind + "\x00" + real
+	prefix := strings.ToLower(strings.ReplaceAll(kind, " ", ""))
+	key := prefix + "\x00" + real
 	if v, ok := p.forward[key]; ok {
 		return v
 	}
-	p.counts[kind]++
-	v := fmt.Sprintf("%s-%d", strings.ToLower(strings.ReplaceAll(kind, " ", "")), p.counts[kind])
+	p.counts[prefix]++
+	v := fmt.Sprintf("%s-%d", prefix, p.counts[prefix])
 	p.forward[key], p.reverse[v] = v, real
 	return v
 }
 
 func (p *Pseudonyms) ref(r diagnose.Ref) string {
+	if r.Kind == "Cluster" {
+		return "Cluster " + p.name("cluster", r.Name)
+	}
 	s := r.Kind + " " + p.name("cluster", r.Cluster) + "/"
 	if r.Namespace != "" {
 		s += p.name("namespace", r.Namespace) + "/"
