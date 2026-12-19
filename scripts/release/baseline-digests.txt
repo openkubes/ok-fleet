@@ -1,19 +1,21 @@
 # Qualified ok2 application baseline — SHA-256 of the reproducible release
 # binaries, built from app baseline commit
-# 2c9464e56de60221335cde0c33548647c0134cac (branch run-8/app-ok2-baseline)
+# 8c7b300816a9f6f864a855f404ace99e31939e85 (branch run-8/app-ok2-baseline)
 # with the pinned go1.27.5 toolchain and the reproducible flags. build.sh fails
 # closed unless the bytes it produces match these exactly, so a wrong app_sha, a
 # dirty tree, or any drift is caught at build time rather than shipped.
 #
-# The baseline is the accepted Run 8 application commit e331bef with only the
+# The baseline is the accepted Run 8 application commit d0620a0 (e331bef plus the
+# "OpenKubes OK Fleet" header branding) with only the
 # release-tooling overlay paths removed (application source unchanged), exactly
-# like the v1.0.0 baseline 77f067aa. It SUPERSEDES the v1.0.0 baseline: v1.0.1
+# like the v1.0.0 baseline 77f067aa. It SUPERSEDES the v1.0.0 baseline and the
+# pre-branding v1.0.1 candidate 2c9464e: v1.0.1
 # adds KubeVirt VM visibility (:vms, :vm-topology), so the bytes legitimately
 # differ. Reproduced byte-identically on macOS (darwin/arm64 host) and in the
 # pinned linux/arm64 golang container. The v1.0.0 digests are preserved for audit
 # in docs/release/RUN-7-RELEASE-READINESS.md and RUN-8-RELEASE-READINESS.md;
 # they are NOT silently reused here.
-08d5a226d6801b73a9f24fb58fe10a0d34838efc618206af52f8867d062fab26  darwin-arm64
-2267294472a3bba9c657493b0d8612a9223314d3b6dd1e4057dce93b955b27a9  darwin-amd64
-248c1dd7df6274feb5fb3d1fd023949a3cb288cb207ad7c7dce7c2d7e25e4b6b  linux-arm64
-fcf09cafe9c66bf6db818c39a1741078057897ecbfc3a843b0488b4f35702be8  linux-amd64
+4bac90a7218bd9a1c639c8ed74317b8a7a374404c309e2f317bd3d040010e67a  darwin-arm64
+7376effe7088a680edc3639ba805d5c4c5f6d085946b5ed63d007b6787a5fb44  darwin-amd64
+e65bc680bdca4b4c85198787f28bf986cad3895fcd10f2a0d29164a50c07184c  linux-arm64
+47e110af8344b84bbccf6552890397e8c7aafdd545843d7c2ecf2fa575f74e74  linux-amd64

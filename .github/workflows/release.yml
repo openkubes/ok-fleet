@@ -41,7 +41,7 @@ permissions:
 
 env:
   OK2_RELEASE_TAG: "v1.0.1"   # owner-approved: KubeVirt VM visibility
-  OK2_APP_BASELINE: "2c9464e56de60221335cde0c33548647c0134cac"
+  OK2_APP_BASELINE: "8c7b300816a9f6f864a855f404ace99e31939e85"
   OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
   OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 

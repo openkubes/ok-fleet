@@ -2,7 +2,7 @@
 # Shared helpers for the OK Fleet release pipeline. POSIX sh. No bashisms.
 # Sourced, never executed. Fail-closed: callers set `set -eu` via rel_init.
 
-REL_COMMIT_EXPECTED="2c9464e56de60221335cde0c33548647c0134cac"
+REL_COMMIT_EXPECTED="8c7b300816a9f6f864a855f404ace99e31939e85"
 REL_GO_VERSION="go1.27.5"
 REL_PLATFORMS="darwin-arm64 darwin-amd64 linux-arm64 linux-amd64"
 
