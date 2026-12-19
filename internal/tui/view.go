@@ -128,13 +128,18 @@ func (m *Model) title(width int) string {
 		title = "Help"
 	case operationScreen:
 		title = m.operationTitle()
+	case topologyScreen:
+		title = "Topology Demo"
+		if m.topo != nil && m.topo.isLive {
+			title = "Live Topology"
+		}
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
 
 func (m *Model) View() tea.View {
 	lines := m.headerLines()
-	if m.screen == dashboard {
+	if m.screen == dashboard || m.screen == topologyScreen {
 		lines = append(lines, m.dashboardLines()...)
 	} else if m.screen == palette {
 		lines = append(lines, m.paletteLines()...)
@@ -274,6 +279,8 @@ func (m *Model) panelLines() []string {
 			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
 			":events  Namespace events    :pf  Port forward manager",
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
+			":topology  Live Topology of connected clusters    :demo  Topology Demo (simulation)",
+			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {
 			body = append(body, "", strings.Join(m.resourceActions(), "    "),
@@ -305,6 +312,8 @@ func (m *Model) footer() string {
 		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
 	case operationScreen:
 		return m.operationFooter()
+	case topologyScreen:
+		return m.topologyFooter()
 	case configuration:
 		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:

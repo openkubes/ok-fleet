@@ -25,6 +25,7 @@ const (
 	namespaces
 	configuration
 	operationScreen
+	topologyScreen
 )
 
 type Model struct {
@@ -72,6 +73,7 @@ type Model struct {
 	forwardSelected   int
 	logWorkers        sync.WaitGroup
 	logTail           int
+	topo              *topologyState
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -149,6 +151,9 @@ func (m *Model) Close() {
 	m.logWorkers.Wait()
 	m.closeNamespacePicker()
 	m.leaveResources()
+	if m.topo != nil {
+		m.exitTopology() // stops the live or fixture source, whichever is active
+	}
 }
 
 func (m *Model) stopOpening() {
@@ -272,6 +277,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if o := m.operation; o != nil && msg%5 == 0 && (o.kind == clusterEvents || o.kind == describeObject) {
 			refresh = o.loadEvents()
 		}
+		if m.screen == topologyScreen && m.topo != nil {
+			if m.topo.isLive {
+				m.syncLive() // follow connected-cluster membership
+			} else if m.topo.playing {
+				m.topo.advance()
+			}
+		}
 		return m, tea.Batch(clockTick(), m.schedule(), refresh)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
@@ -312,6 +324,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if k == "q" {
 		return tea.Quit
+	}
+	if m.screen == topologyScreen {
+		return m.topologyKey(k)
 	}
 	switch m.screen {
 	case dashboard:
@@ -553,6 +568,7 @@ func (m *Model) applyOpened(msg opened) tea.Cmd {
 		msg.session.Close()
 		return nil
 	}
+	m.syncLive()
 	if m.browser != nil && msg.entry.ID == m.activeID() {
 		return tea.Batch(m.loadResource(false), m.schedule())
 	}

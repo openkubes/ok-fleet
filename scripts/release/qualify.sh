@@ -17,6 +17,9 @@ rel_init
 VERSION=${1:?usage: qualify.sh <version>}
 
 rel_assert_source
+# Evidence lands under out/ inside the tree; keep it out of git's view (local
+# info/exclude, never committed) so build.sh's own clean-tree gate still holds.
+rel_git_exclude out
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)
 EV="$REL_ROOT/out/run-6-$RUN_ID"
 REL_DIR="$EV/release"

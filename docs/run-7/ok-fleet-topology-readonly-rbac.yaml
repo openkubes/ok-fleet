@@ -1,0 +1,71 @@
+# OK Fleet — Run 7B live topology: dedicated read-only RBAC
+#
+# REVIEW BEFORE APPLYING. This manifest is provided for explicit owner review
+# and approval; ok2 does not and cannot apply it. Apply it yourself only after
+# you have reviewed it, on ok-ai first and then ok-iot:
+#
+#   kubectl --context <cluster> apply -f ok-fleet-topology-readonly-rbac.yaml
+#
+# It grants a dedicated, least-privilege, READ-ONLY identity the exact surface
+# the bounded live-topology watcher uses — nothing else. No secrets, no
+# configmaps, no write verbs, no watch outside the allowlist. This is the
+# server-side authority; the ok2 RoundTripper independently enforces GET-only,
+# the watch allowlist and byte caps (defence in depth).
+#
+# To remove it afterwards: kubectl --context <cluster> delete -f <this file>
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ok-fleet-topology
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: live-topology-readonly
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ok-fleet-topology-readonly
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: live-topology-readonly
+rules:
+  # Core topology: nodes, pods, services. get+list+watch (bounded list+watch).
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "services"]
+    verbs: ["get", "list", "watch"]
+  # Workload revisions: deployments + replicasets.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  # Endpoint correlation (blue-green active backend).
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  # Event timeline — LIST only (never watched).
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  # Node utilization — metrics.k8s.io, LIST only (the Metrics API has no watch).
+  # Omit this rule to run without live CPU/memory (meters show n/a, everything
+  # else is unaffected).
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ok-fleet-topology
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: live-topology-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ok-fleet-topology-readonly
+subjects:
+  - kind: ServiceAccount
+    name: ok-fleet-topology
+    namespace: kube-system

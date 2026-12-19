@@ -111,6 +111,19 @@ func (m *Monitor) Session(id fleet.ID) *Session {
 
 func (m *Monitor) Count() int { return len(m.targets) }
 
+// Monitored returns the enabled sessions in enable order. It is used to seed the
+// live topology watcher from the clusters the user has already connected
+// (read-only); connecting another cluster and reopening live topology adds it.
+func (m *Monitor) Monitored() []*Session {
+	out := make([]*Session, 0, len(m.order))
+	for _, id := range m.order {
+		if t := m.targets[id]; t != nil && t.session != nil {
+			out = append(out, t.session)
+		}
+	}
+	return out
+}
+
 func (m *Monitor) Status(id fleet.ID) (Status, bool) {
 	t, ok := m.targets[id]
 	if !ok {

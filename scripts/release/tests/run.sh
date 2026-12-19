@@ -60,8 +60,17 @@ expect_fail "ad-hoc darwin -> refuse"      sh "$REL/import-macos.sh" "$TMP/rel" 
 [ -e "$TMP/rel/bin/darwin-arm64/ok2" ] && bad "ad-hoc must not be imported" || ok "ad-hoc not imported"
 mkdir -p "$TMP/sb/darwin-arm64" "$TMP/sb/darwin-amd64"
 cp "$TMP/signed" "$TMP/sb/darwin-arm64/ok2"; cp "$TMP/signed" "$TMP/sb/darwin-amd64/ok2"
-expect_ok   "both signed -> import ok"     sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
-[ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && ok "signed imported into tree" || bad "signed not imported"
+if [ "$(uname -s)" = Darwin ]; then
+  # On macOS the importer also runs codesign --verify --strict and spctl, which
+  # must reject the synthetic (non-Developer-ID) signature: fail-closed. The
+  # positive import path is asserted on Linux (CI), where only the structural
+  # Mach-O check applies.
+  expect_fail "synthetic signature rejected by codesign/spctl" sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
+  [ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && bad "unverified signature imported" || ok "unverified signature not imported"
+else
+  expect_ok   "both signed -> import ok"     sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
+  [ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && ok "signed imported into tree" || bad "signed not imported"
+fi
 
 echo "== reproducibility baseline gate =="
 . "$REL/lib.sh"
@@ -102,14 +111,34 @@ grep -q '^name: "ok-fleet"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm package
 grep -q 'dst: "/usr/bin/ok2"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm installs /usr/bin/ok2" || bad "nfpm bin path"
 grep -q 'bin.install "ok2"' "$ROOT/packaging/homebrew/ok-fleet.rb" && ok "formula installs ok2" || bad "formula bin"
 [ ! -e "$ROOT/packaging/homebrew/okf.rb" ] && ok "legacy okf.rb removed" || bad "legacy okf.rb present"
-# the active baseline is the qualified ok2 app baseline, NOT the retired Run 5 bytes
-grep -q 'REL_COMMIT_EXPECTED="78e71446061e79388deb88e9e6aadcaa23e41530"' "$REL/lib.sh" \
+# the active baseline is the qualified Run 7 ok2 app baseline, NOT retired bytes
+grep -q 'REL_COMMIT_EXPECTED="77f067aa5038e10f98cae4c89ec156f823bd40cb"' "$REL/lib.sh" \
   && ok "lib pins ok2 app baseline" || bad "lib baseline pin"
+grep -q 'OK2_APP_BASELINE: "77f067aa5038e10f98cae4c89ec156f823bd40cb"' "$ROOT/.github/workflows/release.yml" \
+  && ok "workflow pins the same app baseline" || bad "workflow baseline pin"
 A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
-[ "$A" = "0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65" ] \
+[ "$A" = "f51df11ab91a07c2bf875ab5cda6249a6e1a4355ea6568fe25291119c734a047" ] \
   && ok "active baseline = qualified ok2 digest" || bad "active baseline digest"
+[ "$A" != "0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65" ] \
+  && ok "retired Run 6 digest is NOT the active baseline" || bad "Run6 digest still active"
 [ "$A" != "6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae" ] \
   && ok "retired Run 5 digest is NOT the active baseline" || bad "Run5 digest still active"
+# package versions must be valid for dpkg (start with a digit) and the RPM
+# install check must look for the kernel architecture names nfpm produces
+W="$ROOT/.github/workflows/release.yml"
+grep -qE '^  OK2_RELEASE_TAG: "v[0-9]+\.[0-9]+\.[0-9]+"' "$W" && ok "release tag is vMAJOR.MINOR.PATCH" || bad "release tag format"
+[ "$(grep -c '"${OK2_RELEASE_TAG}"' "$W")" = 2 ] && ok "archives and packages use the release tag" || bad "release tag not used consistently"
+grep -q '^VERSION=${VERSION#v}' "$REL/packages.sh" && ok "packages strip the v for dpkg/rpm" || bad "package version keeps the v"
+mkdir -p "$TMP/fr"; for p in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
+  printf '%064d  archives/ok2-v1.0.0-%s.tar.gz\n' 0 "$p"; done > "$TMP/fr/SHA256SUMS"
+if sh "$REL/formula.sh" "$TMP/fr" v1.0.0 "$TMP/fr/f.rb" >/dev/null 2>&1 && grep -q 'version "1.0.0"' "$TMP/fr/f.rb" \
+   && grep -q 'releases/download/v1.0.0/ok2-v1.0.0-linux-amd64.tar.gz' "$TMP/fr/f.rb" && ! grep -q 'REPLACE_WITH\|APPROVED_TAG' "$TMP/fr/f.rb"; then
+  ok "formula: version 1.0.0, tag v1.0.0 URLs, all digests filled"; else bad "formula version/tag rendering"; fi
+grep -q 'arm64) rpm_arch=aarch64' "$REL/install-qualify.sh" && grep -q 'amd64) rpm_arch=x86_64' "$REL/install-qualify.sh" \
+  && ok "install-qualify maps RPM architectures" || bad "install-qualify RPM arch mapping"
+# the orchestrator's evidence dir must not dirty the tree before build.sh's gate
+grep -q '^rel_git_exclude out$' "$REL/qualify.sh" \
+  && ok "qualify excludes its evidence dir from buildvcs" || bad "qualify evidence dir dirties the tree"
 # NEGATIVE: no stale okf command/path tokens in the shipped functional tooling
 expect_fail "no /usr/bin/okf path"       grep -rIn --exclude-dir=tests "/usr/bin/okf" "$ROOT/packaging" "$REL"
 expect_fail "no okf bin.install"         grep -rIn 'install "okf"' "$ROOT/packaging"

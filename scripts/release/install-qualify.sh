@@ -16,6 +16,9 @@ rel_init
 REL=${1:?usage: install-qualify.sh <release-dir> <platform>}
 PLATFORM=${2:?usage: install-qualify.sh <release-dir> <platform>}
 arch=${PLATFORM#*-}
+case "$arch" in  # RPM names use the kernel architecture, DEB the Debian one
+    arm64) rpm_arch=aarch64 ;; amd64) rpm_arch=x86_64 ;; *) rpm_arch=$arch ;;
+esac
 EV="${OK2_EVIDENCE:-$REL/qualify-$PLATFORM}"
 mkdir -p "$EV"
 
@@ -58,7 +61,7 @@ if have dpkg; then
     if [ -z "$deb" ]; then
         echo "FAIL deb-missing (dpkg host but no ok-fleet .deb for $arch in $REL/packages)" | tee -a "$EV/result.txt"
     else
-        if dpkg -i "$deb" >/dev/null 2>&1; then smoke "$(command -v ok2)" "deb-install"
+        if dpkg -i "$deb" >/dev/null 2>"$EV/deb-install.err"; then smoke "$(command -v ok2)" "deb-install"
         else echo "FAIL deb-install" | tee -a "$EV/result.txt"; fi
         # upgrade: reinstalling the same version is a no-op upgrade proof
         if dpkg -i "$deb" >/dev/null 2>&1; then echo "PASS deb-upgrade" | tee -a "$EV/result.txt"
@@ -71,13 +74,14 @@ fi
 
 if have rpm; then
     pkg_mgr=1
-    rpmf=$(find "$REL/packages" -name "ok-fleet-*.$arch.rpm" 2>/dev/null | head -1)
+    rpmf=$(find "$REL/packages" -name "ok-fleet-*.$rpm_arch.rpm" 2>/dev/null | head -1)
     if [ -z "$rpmf" ]; then
-        echo "FAIL rpm-missing (rpm host but no ok-fleet .rpm for $arch in $REL/packages)" | tee -a "$EV/result.txt"
+        echo "FAIL rpm-missing (rpm host but no ok-fleet .rpm for $rpm_arch in $REL/packages)" | tee -a "$EV/result.txt"
     else
-        if rpm -i --nodigest --nosignature "$rpmf" >/dev/null 2>&1; then smoke "$(command -v ok2)" "rpm-install"
+        if rpm -i --nodigest --nosignature "$rpmf" >/dev/null 2>"$EV/rpm-install.err"; then smoke "$(command -v ok2)" "rpm-install"
         else echo "FAIL rpm-install" | tee -a "$EV/result.txt"; fi
-        if rpm -U --nodigest --nosignature "$rpmf" >/dev/null 2>&1; then echo "PASS rpm-upgrade" | tee -a "$EV/result.txt"
+        # same-version reapply, like the dpkg -i check above (rpm -U alone refuses it)
+        if rpm -U --replacepkgs --nodigest --nosignature "$rpmf" >/dev/null 2>&1; then echo "PASS rpm-upgrade" | tee -a "$EV/result.txt"
         else echo "FAIL rpm-upgrade" | tee -a "$EV/result.txt"; fi
         if rpm -e ok-fleet >/dev/null 2>&1 && ! command -v ok2 >/dev/null 2>&1; then
             echo "PASS rpm-uninstall" | tee -a "$EV/result.txt"

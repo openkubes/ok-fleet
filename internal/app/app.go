@@ -154,6 +154,17 @@ func (c *Catalog) OpenSession(ctx context.Context, e fleet.Entry) (*Session, err
 
 func (s *Session) Identity() fleet.ID { return s.entry.ID }
 
+// Entry returns the fleet entry backing this session.
+func (s *Session) Entry() fleet.Entry { return s.entry }
+
+// Material reconstructs the read-only credentials for this session's source
+// revision, for the bounded live-topology watcher. It dials no endpoint; it only
+// rebuilds the same material OpenSession uses, through the unchanged ADR-001
+// credential path (no exec-auth expansion).
+func (s *Session) Material() (fleet.Material, error) {
+	return s.catalog.registry.OpenMaterial(s.entry)
+}
+
 func (s *Session) Close() {
 	s.cancel()
 	s.client.Close()
