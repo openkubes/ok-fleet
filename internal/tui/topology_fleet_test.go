@@ -130,7 +130,7 @@ func TestLiveTopologyKeepsFleetNavigationAndFollowsConnections(t *testing.T) {
 		t.Fatal("live topology should watch the connected cluster with the body focused")
 	}
 	view := ansi.Strip(m.View().Content)
-	if !strings.Contains(view, "FLEET") || !strings.Contains(view, "Live topology") {
+	if !strings.Contains(view, "FLEET") || !strings.Contains(view, "Live Topology") {
 		t.Fatalf("fleet sidebar must stay visible beside live topology\n%s", view)
 	}
 	if strings.Contains(view, "Play/Pause") {

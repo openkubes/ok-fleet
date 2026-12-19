@@ -281,7 +281,8 @@ func (m *Model) topologyLines(width, height int) []string {
 		lines = []string{
 			m.focusTitle("LIVE TOPOLOGY"), "",
 			m.muted(m.topo.gatedNote),
-			m.muted("Live topology observes the clusters you've connected, read-only — no mutations."),
+			m.muted("Live Topology observes only the clusters you've connected, read-only — no mutations."),
+			m.muted("It never shows simulated data. For a simulated topology without a cluster, run :demo."),
 		}
 	case m.topo.isLive:
 		if width < liveMinCard {
@@ -347,12 +348,12 @@ func (m *Model) topoPlain(sc topology.Scenario) []string {
 	if m.topo.playing {
 		play = "playing"
 	}
-	status := fmt.Sprintf("FIXTURE PLAYBACK · %s · %d/%d · %s · observed %s",
+	status := fmt.Sprintf("DEMO — Simulation · %s · %d/%d · %s · observed %s",
 		sc.Name, m.topo.index+1, len(m.topo.scenarios), play, m.topo.snap.Observed.Format("15:04:05"))
 	head := []string{
-		m.focusTitle("LIVE TOPOLOGY · " + strings.ToUpper(sc.Name)),
+		m.focusTitle("TOPOLOGY DEMO · " + strings.ToUpper(sc.Name)),
 		m.muted(status),
-		m.muted("fixtures · read-only · observed evidence only · no live traffic claims"),
+		m.muted("simulated data · no cluster contacted · no live traffic claims"),
 		"",
 	}
 	var body []string

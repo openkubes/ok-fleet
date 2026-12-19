@@ -159,7 +159,7 @@ func (m *Model) topoBanner(name string, t topoTheme) []string {
 	tag := lipgloss.NewStyle().Bold(true).Padding(0, 1).
 		Foreground(t.pick("#fffbe6", "#20160a")).
 		Background(t.pick("#b45309", "#e0a44a")).
-		Render("FIXTURE PLAYBACK")
+		Render("DEMO — Simulation")
 	play := "paused"
 	if m.topo.playing {
 		play = "playing"
@@ -168,7 +168,7 @@ func (m *Model) topoBanner(name string, t topoTheme) []string {
 	if t.mono {
 		mode = "mono"
 	}
-	info := t.style("muted").Render(fmt.Sprintf("  simulated — no live cluster  ·  %s  (%d/%d)  ·  %s  ·  %s  ·  observed %s",
+	info := t.style("muted").Render(fmt.Sprintf("  simulated data — no cluster contacted  ·  %s  (%d/%d)  ·  %s  ·  %s  ·  observed %s",
 		name, m.topo.index+1, len(m.topo.scenarios), play, mode, m.topo.snap.Observed.Format("15:04:05")))
 	return []string{tag + info, ""}
 }

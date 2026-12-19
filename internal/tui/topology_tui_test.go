@@ -30,7 +30,7 @@ func TestTopologyScreenWiring(t *testing.T) {
 	}
 
 	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
-	for _, want := range []string{"FIXTURE PLAYBACK", "ok-infra"} {
+	for _, want := range []string{"DEMO — Simulation", "ok-infra"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("topology render missing %q\n%s", want, out)
 		}
@@ -104,7 +104,7 @@ func TestTopologyLiveModeRendersFromSource(t *testing.T) {
 		t.Fatal("did not enter live mode")
 	}
 	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
-	if !strings.Contains(out, "LIVE") || strings.Contains(out, "FIXTURE PLAYBACK") {
+	if !strings.Contains(out, "LIVE") || strings.Contains(out, "DEMO") {
 		t.Fatalf("expected LIVE banner, not fixture\n%s", out)
 	}
 	if !strings.Contains(out, "ok-infra") {

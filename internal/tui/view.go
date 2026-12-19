@@ -129,7 +129,10 @@ func (m *Model) title(width int) string {
 	case operationScreen:
 		title = m.operationTitle()
 	case topologyScreen:
-		title = "Live topology"
+		title = "Topology Demo"
+		if m.topo != nil && m.topo.isLive {
+			title = "Live Topology"
+		}
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
@@ -276,7 +279,7 @@ func (m *Model) panelLines() []string {
 			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
 			":events  Namespace events    :pf  Port forward manager",
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
-			":topology-live  Live topology of connected clusters, beside the fleet",
+			":topology  Live Topology of connected clusters    :demo  Topology Demo (simulation)",
 			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {

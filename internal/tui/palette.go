@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -9,6 +10,7 @@ import (
 
 type command struct {
 	key, name string
+	aliases   []string // exact-match alternatives, not listed
 	run       func() tea.Cmd
 }
 
@@ -22,8 +24,8 @@ func (m *Model) commands() []command {
 		{key: "pf", name: "Port forward manager", run: func() tea.Cmd { return m.beginOperation(forwardManager, false) }},
 		{key: "events", name: "Namespace events", run: func() tea.Cmd { return m.beginOperation(clusterEvents, false) }},
 		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
-		{key: "topology", name: "Live topology (fixtures)", run: m.enterTopology},
-		{key: "topology-live", name: "Live topology (read-only live clusters)", run: m.launchLiveTopology},
+		{key: "topology", aliases: []string{"topology-live"}, name: "Live Topology (connected clusters, read-only)", run: m.launchLiveTopology},
+		{key: "demo", aliases: []string{"topology-demo"}, name: "Topology Demo (simulation, no cluster needed)", run: m.enterTopology},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0
 			return nil
@@ -65,7 +67,7 @@ func (m *Model) commands() []command {
 	query := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m.command.Value())), ":")
 	var matches []command
 	for _, c := range cmds {
-		if query != "" && query == c.key {
+		if query != "" && (query == c.key || slices.Contains(c.aliases, query)) {
 			return []command{c}
 		}
 		if strings.Contains(strings.ToLower(c.name), query) || c.key != "" && strings.HasPrefix(c.key, query) {
@@ -109,7 +111,7 @@ func (m *Model) paletteLines() []string {
 		c := matches[i]
 		name := c.name
 		if c.key != "" {
-			name = cell(":"+c.key, 9) + name
+			name = cell(":"+c.key, 11) + name
 		}
 		if i == m.scroll {
 			lines = append(lines, m.accent(" › "+name))

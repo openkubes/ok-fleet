@@ -72,9 +72,9 @@ func (m *Model) identity() (target, scope, view string) {
 	scope, view = "cluster-wide", "Overview"
 	switch {
 	case m.screen == topologyScreen && m.topo != nil && m.topo.isLive:
-		view = "Live topology"
+		view = "Live Topology"
 	case m.screen == topologyScreen:
-		view = "Topology fixtures"
+		view = "Topology Demo"
 	case m.screen == namespaces:
 		scope, view = scopeLabel(m.selectedScope()), "Namespaces"
 	case m.browser != nil:
