@@ -99,7 +99,9 @@ func (p *Pseudonyms) ref(r diagnose.Ref) string {
 	return s + p.name(r.Kind, r.Name)
 }
 
-var pseudo = regexp.MustCompile(`\b[a-z]+-\d+\b`)
+// pseudo matches a pseudonym, also when a model writes it with a Unicode
+// hyphen (U+2010–U+2013, U+2212).
+var pseudo = regexp.MustCompile(`\b[a-z]+[-\x{2010}\x{2011}\x{2012}\x{2013}\x{2212}]\d+\b`)
 
 // Reveal replaces pseudonyms in a model answer with the real names (locally).
 func (p *Pseudonyms) Reveal(text string) string {
@@ -107,7 +109,13 @@ func (p *Pseudonyms) Reveal(text string) string {
 		return text
 	}
 	return pseudo.ReplaceAllStringFunc(text, func(s string) string {
-		if real, ok := p.reverse[s]; ok {
+		plain := strings.Map(func(r rune) rune {
+			if r >= 0x2010 && r <= 0x2013 || r == 0x2212 {
+				return '-'
+			}
+			return r
+		}, s)
+		if real, ok := p.reverse[plain]; ok {
 			return real
 		}
 		return s

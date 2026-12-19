@@ -223,3 +223,10 @@ func TestClusterSubjectsShareTheClusterPseudonymSpace(t *testing.T) {
 		t.Fatalf("reveal = %q", p.Reveal("cluster-1 cluster-2"))
 	}
 }
+
+func TestRevealAcceptsUnicodeHyphens(t *testing.T) {
+	_, p := Build(report(), nil, Findings)
+	if got := p.Reveal("Host\u2011pressure on cluster\u20111/node\u20111 and cluster\u20131"); got != "Host\u2011pressure on prod-eu/worker-secret-7 and prod-eu" {
+		t.Fatalf("reveal = %q", got)
+	}
+}
