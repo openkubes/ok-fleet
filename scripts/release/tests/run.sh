@@ -60,8 +60,17 @@ expect_fail "ad-hoc darwin -> refuse"      sh "$REL/import-macos.sh" "$TMP/rel" 
 [ -e "$TMP/rel/bin/darwin-arm64/ok2" ] && bad "ad-hoc must not be imported" || ok "ad-hoc not imported"
 mkdir -p "$TMP/sb/darwin-arm64" "$TMP/sb/darwin-amd64"
 cp "$TMP/signed" "$TMP/sb/darwin-arm64/ok2"; cp "$TMP/signed" "$TMP/sb/darwin-amd64/ok2"
-expect_ok   "both signed -> import ok"     sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
-[ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && ok "signed imported into tree" || bad "signed not imported"
+if [ "$(uname -s)" = Darwin ]; then
+  # On macOS the importer also runs codesign --verify --strict and spctl, which
+  # must reject the synthetic (non-Developer-ID) signature: fail-closed. The
+  # positive import path is asserted on Linux (CI), where only the structural
+  # Mach-O check applies.
+  expect_fail "synthetic signature rejected by codesign/spctl" sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
+  [ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && bad "unverified signature imported" || ok "unverified signature not imported"
+else
+  expect_ok   "both signed -> import ok"     sh "$REL/import-macos.sh" "$TMP/relok" "$TMP/sb"
+  [ -e "$TMP/relok/bin/darwin-arm64/ok2" ] && ok "signed imported into tree" || bad "signed not imported"
+fi
 
 echo "== reproducibility baseline gate =="
 . "$REL/lib.sh"
