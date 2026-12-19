@@ -9,8 +9,24 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 1. **GitHub `release` environment** — *created.* Required reviewers aren't
    available on this plan, so there is **no approval pause** — and the workflow
    does not rely on one.
-   - Restrict it to `main`: Settings → Environments → `release` → **Deployment
-     branches** → *Selected branches* → add `main`.
+   - Restrict it to `main` — **required before any signed run**. In the web UI:
+     Settings → Environments → `release` → *Deployment branches and tags* →
+     **Selected branches and tags** → *Add deployment branch or tag rule* →
+     Ref type **Branch**, name pattern `main` → Save. Or with an admin `gh` login:
+     ```sh
+     gh api -X PUT repos/openkubes/ok-fleet/environments/release \
+       -F 'deployment_branch_policy[protected_branches]=false' \
+       -F 'deployment_branch_policy[custom_branch_policies]=true'
+     gh api -X POST repos/openkubes/ok-fleet/environments/release/deployment-branch-policies \
+       -f name=main -f type=branch
+     ```
+     Verify (must print `custom=true` and exactly one rule, `branch main`):
+     ```sh
+     gh api repos/openkubes/ok-fleet/environments/release \
+       --jq '"custom=\(.deployment_branch_policy.custom_branch_policies) protected=\(.deployment_branch_policy.protected_branches)"'
+     gh api repos/openkubes/ok-fleet/environments/release/deployment-branch-policies \
+       --jq '.branch_policies[] | "\(.type) \(.name)"'
+     ```
    - Authorization is explicit **inside the workflow**: production signing runs
      only when you dispatch with `authorize_signing=true` (step B). A default
      dispatch (`authorize_signing=false`) builds, scans and packages but writes

@@ -15,6 +15,7 @@ mkdir -p "$OUT"
 
 CDXGOMOD_VERSION="v1.12.0"
 need go
+need python3
 # Install the pinned generator into a scratch GOBIN (no global mutation).
 GOBIN=$(mktemp -d)
 GOFLAGS= GOBIN="$GOBIN" go install \
@@ -25,10 +26,14 @@ for platform in $REL_PLATFORMS; do
     [ -f "$bin" ] || continue
     sbom="$OUT/ok2-$platform.cdx.json"
     log "sbom $platform"
-    "$GOBIN/cyclonedx-gomod" bin -json -std -version "$REL_COMMIT" \
-        -notimestamp -noserial -output "$sbom" "$bin"
-    # Capture the embedded build info for the SBOM subject reconciliation.
-    go version -m "$bin" > "$OUT/ok2-$platform.buildinfo.txt"
+    # cyclonedx-gomod records GOOS/GOARCH from its environment in every package
+    # URL, so run it with the binary's target platform, then verify (fail-closed).
+    GOOS=${platform%-*} GOARCH=${platform#*-} "$GOBIN/cyclonedx-gomod" bin -json -std \
+        -version "$REL_COMMIT" -notimestamp -noserial -output "$sbom" "$bin"
+    python3 "$(dirname -- "$0")/sbom-check.py" "$sbom" "${platform%-*}" "${platform#*-}"
+    # Capture the embedded build info for the SBOM subject reconciliation; run in
+    # the binary's directory so the recorded path does not depend on the builder.
+    (cd "$BIN/$platform" && go version -m ok2) > "$OUT/ok2-$platform.buildinfo.txt"
     printf '%s  %s  subject=%s\n' \
         "$(rel_sha256 "$sbom")" "$(basename "$sbom")" "$(rel_sha256 "$bin")"
 done
