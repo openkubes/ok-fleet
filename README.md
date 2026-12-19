@@ -1,10 +1,10 @@
-# OK Fleet · Run 5
+# OK Fleet · Run 7
 
-One Terminal. Any Cluster.
+One Terminal. Any Cluster. See your fleet in motion.
 
-OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet health in a persistent sidebar, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward.
+OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary: no agent, no server component, no cluster-side install.
 
-Run 5 implementation and loopback qualification are complete. Personal testing confirmed a live Pod log stream on one cluster. Live acceptance of the other interactive workflows across the fleet remains open. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Acceptance matrix](docs/discovery/03-MVP-CONTRACT.md)
+Run 7 adds Live Topology and the Topology Demo. It was accepted personally against two live clusters with a dedicated read-only identity; see the [Run 7 acceptance result](docs/run-7/06-GATE-B-RESULT.md) and [release notes](docs/run-7/07-RELEASE-NOTES.md). Run 5 functionality is unchanged and covered by its regression tests. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md)
 
 ## Work in the terminal
 
@@ -25,6 +25,8 @@ The header shows the selected target, resource and namespace. The left pane list
 | Open Pods from a Namespace row or its details | `x` |
 | Find a view or action by name | `:` opens the command palette |
 | Review configured fleet targets | `:config` |
+| See the live topology of connected clusters | `:topology` (alias `:topology-live`) |
+| Explore a simulated topology without a cluster | `:demo` (alias `:topology-demo`) |
 | Give the resource view the full terminal width | `f` in the resource explorer |
 | Open contextual help or go back | `?` or Esc |
 | Exit | `q` or Ctrl+C |
@@ -108,11 +110,46 @@ Press `c` to open the context explorer, `/` to filter and Enter to connect to th
 
 Use Tab to change focus and the arrow keys to highlight a target. Enter connects the highlighted target and opens its health view. Press `f` for fullscreen, `o` for fleet overview, `:` for the command palette, and `r` to retry the selected target. Previously opened targets stay in the fleet monitor until stopped from the palette, rescanned or closed. The dashboard counts discovered targets, connected targets with a recent successful API probe, and monitored targets with an active session. Target health explains incomplete readiness evidence, observed degradation and connection failures.
 
+Each sidebar row shows two indicators: connection first, then health. Connection is `●` connected, `◌` connecting, `○` not connected or `×` failed. Health is `✓` healthy, `!` degraded, `…` pending or `×` failed, and reads `·` while the target is not connected, so health is never claimed without a connection. The selected target states its connection before its health.
+
 Fleet Health reads cluster-scoped Nodes and Deployments across all namespaces. The explorer namespace applies only to resource browsing. The dashboard displays the `GET /version` probe, observed readiness and coverage separately. Deployment availability comes from the current observed generation. A successful empty Deployment list is complete, and ready Nodes with complete observations can still yield Healthy. Empty Nodes provide complete inventory with unknown operational health. A known not-ready Node or unavailable Deployment can show Degraded even when coverage is partial.
 
 The cluster-wide Deployment list needs cluster-wide RBAC. Scoped explorer views retain their own RBAC outcomes. Target health shows the observation scope and distinguishes empty lists, denied reads, API unavailability, failed reads, page limits and stale evidence. Each health list uses a 250-object page limit and stops after four pages. Health refresh defaults to 30 seconds with per-target jitter, failure retries are capped at 60 seconds, and observations age out after 90 seconds. The scheduler allows four concurrent targets, with space reserved for the selected target.
 
 Static tokens and client certificates with keys are supported. Secret file references must resolve to regular files beneath the source file's directory. HTTPS validation uses the system trust store or the explicitly configured CA. Redirects, proxies, exec-auth, basic authentication, legacy auth providers and impersonation are rejected or blocked. Native Kubernetes RBAC applies to every request, alongside the local read-only request policy.
+
+## Live Topology
+
+Run `:topology` to see every connected cluster at once, beside the persistent fleet sidebar. Clusters sit side by side when the terminal is wide enough and wrap onto further rows otherwise; each node card shows its full name, observed CPU and memory (or `n/a` without metrics-server), and one line per workload with its ready count and any pending, starting, failed or terminating Pods. Workloads are named after their owner, such as `coredns` for a Deployment, `cilium` for a DaemonSet or `kube-apiserver` for a static Pod, instead of revision hashes.
+
+Live Topology follows the fleet: connect a target in the sidebar and it joins the view; stop monitoring it and its watches are released. It observes only what you connected, through the same credentials and read-only request policy as the rest of OK Fleet, using bounded list and watch requests. It never shows simulated data; with no cluster connected it says so and points to `:demo`.
+
+| Task | Keys |
+| --- | --- |
+| Move between workloads | ↑ ↓ |
+| Move between nodes | ← → |
+| Page through the topology | PgUp PgDn |
+| Jump to the first or last workload | Home End |
+| List the Pods of the selected workload across its cluster | Enter, then Esc to return |
+| Switch focus to the fleet sidebar, then connect or retry a target | Tab, then ↑ ↓, Enter, `r` |
+| Toggle color and monochrome | `c` |
+| Use the full terminal width | `f` |
+| Return to the fleet overview | Esc |
+
+The topology needs `get`, `list` and `watch` on Nodes, Pods, Services, Deployments, ReplicaSets and EndpointSlices, and `list` on Events; node utilization additionally needs `list` on `metrics.k8s.io` nodes. A facet the identity cannot read is shown as restricted, never as healthy. [Minimal read-only RBAC](docs/run-7/ok-fleet-topology-readonly-rbac.yaml)
+
+## Topology Demo
+
+Run `:demo` to explore OK Fleet's topology without a Kubernetes cluster. Six simulated scenarios cover a healthy two-cluster fleet, a blue-green switch, a rolling update, a node drain, a restricted cluster and an event timeline. The view is labelled **DEMO — Simulation** and never contacts a cluster.
+
+| Task | Keys |
+| --- | --- |
+| Play or pause | Space |
+| Next or previous scenario | `]` `[` |
+| Step one frame | → |
+| Scroll | ↑ ↓ PgUp PgDn |
+| Toggle color and monochrome | `c` |
+| Return to the fleet overview | Esc |
 
 ## Resource explorer
 
@@ -156,4 +193,4 @@ The OpenKubes Cube appears at the right of the header in larger terminals. Use `
 
 Forwards bind to IPv4 loopback and use the Kubernetes Pod WebSocket streaming endpoint. Each forward requires the API server's authorization and stays tied to the selected context, namespace and Pod identity. The resource transport continues to enforce its GET-only policy. [Transport design and session lifecycle](docs/discovery/04-PORT-FORWARDING-PROPOSAL.md) · [Kubernetes port-forward authorization](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
 
-The standalone command delegates to `fleetcli.Run`, which accepts a context and terminal streams and has no OpenKubes Runtime dependency. This is the shared entry point for a future `ok fleet` dispatcher. Signing, packaging and OK CLI integration are separate release work.
+The standalone command delegates to `fleetcli.Run`, which accepts a context and terminal streams and has no OpenKubes Runtime dependency. This is the shared entry point for a future `ok fleet` dispatcher. Reproducible builds, packages, SBOMs, signing and distribution are prepared in [release engineering](docs/release/RUN-7-RELEASE-READINESS.md); publication requires the owner's explicit authorization.

@@ -1,5 +1,18 @@
 # Run 7 — status
 
+## Final (2026-12-19) — accepted, frozen, prepared for release
+
+- **Owner acceptance approved at `9f2bd16`**; final naming refinement `5069750`
+  (`:topology` Live Topology, `:demo` Topology Demo) is the frozen application
+  commit. Release application baseline `77f067aa` (`run-7/app-ok2-baseline`).
+- Gate B closed: temporary RBAC and credentials removed, tokens rejected,
+  workloads unchanged. Result and limitations: `06-GATE-B-RESULT.md`.
+- Release notes: `07-RELEASE-NOTES.md`. Release engineering:
+  `../release/RUN-7-RELEASE-READINESS.md`.
+- No merge, signing, publication or visibility change without owner authorization.
+
+---
+
 Branch `run-7/live-topology` (worktree off Run 6 baseline `b1b43bb`). Run 6 frozen
 and untouched. **CI qualification green** on every push: "OK Fleet fixture
 verification" runs `scripts/verify.sh` (gofmt, `go mod verify`, `go vet`,
