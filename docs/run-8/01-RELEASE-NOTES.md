@@ -5,7 +5,7 @@
 OK Fleet v1.0.1 adds agentless, read-only visibility of KubeVirt virtual machines.
 Product: OK Fleet · CLI: `ok2` · License: Apache-2.0.
 
-Application baseline: `2c9464e` (accepted Run 8 application `e331bef`, release
+Application baseline: `8c7b300` (accepted Run 8 application `d0620a0`, release
 tooling removed). Standalone and agentless: a single binary, no cluster-side
 component, no Prometheus required.
 
@@ -23,6 +23,8 @@ component, no Prometheus required.
 - **VM details** (Enter) — lifecycle, placement (host, migration, launcher Pod,
   UIDs), configuration, guest utilization, launcher usage and host utilization,
   each labelled with its source and freshness.
+- **Header** — the global TUI header now reads "OpenKubes OK Fleet" in every
+  view; the CLI `ok2`, the product name, the tagline and the signet are unchanged.
 - **Automatic discovery** — clusters without KubeVirt show *KubeVirt not
   detected*; unreadable VMs show *VM read restricted*; neither affects the
   cluster's health.

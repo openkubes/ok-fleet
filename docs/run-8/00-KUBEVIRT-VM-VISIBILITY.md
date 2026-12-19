@@ -1,7 +1,7 @@
 # OK Fleet v1.0.1 — KubeVirt VM visibility
 
-Status: accepted and frozen at `e331bef` on `run-8/kubevirt-vms` (from `main`
-`9445668`); release baseline `2c9464e`. Not merged, signed or published. v1.0.0
+Status: accepted at `e331bef` and frozen at `d0620a0` (header branding) on
+`run-8/kubevirt-vms` (from `main` `9445668`); release baseline `8c7b300`. Not merged, signed or published. v1.0.0
 stays frozen. Multi-Pod live logs remain v1.1.0. See `STATUS.md`.
 
 ## What it adds
