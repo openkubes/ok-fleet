@@ -300,6 +300,13 @@ func TestVMDetailsExplainRestrictedAndMissingMetrics(t *testing.T) {
 	if !strings.Contains(f, "VM metrics restricted") || !strings.Contains(f, "get pods/proxy") || strings.Contains(f, "37%") {
 		t.Fatalf("restricted guest metrics must be explicit and never filled in\n%s", f)
 	}
+	m.topologyKey("end") // the stopped VM: nothing to measure, no units on missing values
+	m.topologyKey("enter")
+	if d := plain(m, 140, 60); strings.Contains(d, "– cores") || !strings.Contains(d, "– (not running)") {
+		t.Fatalf("stopped VM details\n%s", d)
+	}
+	m.topologyKey("esc")
+	m.topologyKey("home")
 	m.topologyKey("enter")
 	d := plain(m, 140, 60)
 	if !strings.Contains(d, "restricted: needs get pods/proxy") || !strings.Contains(d, "0.12 cores") || !strings.Contains(d, "not guest utilization") {

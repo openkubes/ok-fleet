@@ -176,6 +176,14 @@ func absText(mt topology.Meter, unit string) string {
 	return prefix + fmt.Sprintf("%.2f", mt.Used)
 }
 
+// withUnit appends a unit to a value, but not to the unavailable mark.
+func withUnit(v, unit string) string {
+	if v == "–" {
+		return v
+	}
+	return v + unit
+}
+
 func gibText(g float64) string {
 	if g <= 0 {
 		return "–"
@@ -616,7 +624,7 @@ func (m *Model) vmDetailLines() []string {
 	}
 
 	out = append(out, "", t.style("accent").Render("Launcher Pod usage")+t.style("muted").Render("  metrics.k8s.io · "+feedText(c.Launcher)+" · not guest utilization"),
-		row("CPU", absText(v.LauncherCPU, "cores")+" cores"), row("Memory", absText(v.LauncherMem, "GiB")))
+		row("CPU", withUnit(absText(v.LauncherCPU, "cores"), " cores")), row("Memory", absText(v.LauncherMem, "GiB")))
 
 	if v.Host != "" {
 		for _, n := range c.Nodes {
