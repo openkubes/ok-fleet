@@ -1,0 +1,81 @@
+# OK Fleet v1.2.0 — release-readiness review
+
+**OK Fleet · CLI `ok2` · v1.2.0 · Apache-2.0 · header "OpenKubes OK Fleet"**
+
+Status: **ready for owner authorization; not released.** v1.2.0 contains Run 8
+(KubeVirt VM visibility), Run 9 (NVIDIA GPU and HAMi visibility) and Run 10
+(`:diagnose` with optional AI explanation, operator shell). v1.0.0 (`77f067aa`)
+and v1.0.1 (`8c7b300`, PR #9, `release/v1.0.1`) stay frozen and pending. Merge
+this branch only **after v1.0.0 and v1.0.1 are signed and published**.
+
+## 1. Revisions
+
+| Role | Commit | Ref |
+|---|---|---|
+| Accepted, frozen Run 10 application (functional acceptance `1d6532c`, visual `ea8209b`, final indicator) | `7a25d04` | `run-10/ai-diagnostics` |
+| **Release application baseline** (`app_sha`) — `7a25d04` minus the release-tooling overlay paths | `ddef0c14c41fad519da58652c9e970a7da38b04a` | `run-10/app-ok2-baseline` |
+| Release tooling for v1.2.0 (`tooling_sha` = the merge commit on `main` that contains it) | `ecff962` and this document | `release/v1.2.0` (from `release/v1.0.1`) |
+
+## 2. Application baseline digests
+
+Reproduced byte-identically on the macOS darwin/arm64 host and in the pinned
+linux/arm64 golang container (go1.27.5, `-trimpath -buildvcs=true`,
+`CGO_ENABLED=0`, `GOAMD64=v1`, `GOARM64=v8.0`).
+
+| Platform | v1.2.0 (active) `ddef0c1` | v1.0.1 (frozen) `8c7b300` | v1.0.0 (frozen) `77f067aa` |
+|---|---|---|---|
+| darwin-arm64 | `eaac620c165ef3aac6674c0af34180c53ef2e7d7ebd188220ae411e2b82cac00` | `4bac90a7…e67a` | `6749146659ad…2b43` |
+| darwin-amd64 | `cf360d2f15af3f3f592fb0f2c22a27613e97062df68dbc3771c45d7dc1b8f2da` | `7376effe…fb44` | `2cad9a26…d0a4` |
+| linux-arm64 | `44e5bbb3746bc04b36139d3bff47175e4e1a0d1f3e7e917217bda168706289a5` | `e65bc680…184c` | `a61190aa…d4d2` |
+| linux-amd64 | `b4a5a6def9e4939bd57fcb9acd89590f7e871a97cb978b7b9361d93e2f2c1486` | `47e110af…4e74` | `f51df11a…a047` |
+
+## 3. Release qualification (`qualify.sh v1.2.0`)
+
+Run `20261219T232105Z`: app `ddef0c1` + tooling `ecff962` overlaid (tree clean),
+pinned container. Evidence:
+`~/Engineering-Evidence/ok-fleet/run-10-release/qualify-v1.2.0-20261219T232105Z/`.
+
+| Step | Result |
+|---|---|
+| toolchain, build (byte-identical to the pins, 4 platforms) | PASS |
+| third-party notices — 74 modules (18 new for the Anthropic SDK: Apache-2.0/MIT/BSD; `go-logr/logr` v1.4.4), regenerated deterministically | PASS |
+| archives, SBOM (CycloneDX, 4 platforms, target goos/goarch verified) | PASS |
+| govulncheck v1.11.0 (source, package, module, binary × 4) | PASS — **no vulnerabilities** (13/13) |
+| provenance, DEB/RPM, checksums (20/20) | PASS |
+
+Install qualification (`--network none`): **16/16 PASS** (DEB and RPM install,
+upgrade, uninstall and tarball on Debian and Fedora, arm64 and amd64). macOS:
+darwin-arm64 native, darwin-amd64 under Rosetta. Homebrew: `formula.sh … v1.2.0`
+renders version `1.2.0`, 4/4 digests match `SHA256SUMS`, `ruby -c` OK.
+Release-boundary tests: **71/71** (v1.0.0 and v1.0.1 digests asserted retired).
+
+Dependency changes since v1.0.1: `github.com/anthropics/anthropic-sdk-go/v2
+v2.18.0` (pinned, the newest release at least two weeks old) and its
+dependencies; `go.opentelemetry.io/otel` raised to v1.47.0 (GO-2026-6975) and
+`go.yaml.in/yaml/v4` to the stable v4.0.0. Binary about 25 → 34 MB.
+
+## 4. Gates preserved
+
+Signing (keyless cosign, `authorize_signing=true` only), macOS Developer-ID
+signing and notarization on the owner's Mac, installer signature and checksum
+verification, no publish step, release environment restricted to `main` —
+unchanged.
+
+## 5. Qualification gaps (accepted, documented)
+
+`docs/run-10/03-QUALIFICATION-GAPS.md` on `run-10/ai-diagnostics`: Anthropic
+provider not live-qualified (fake-server tests only); DCGM, HAMi, MIG,
+time-slicing and GPU passthrough live telemetry deferred (fixtures only;
+DCGM canary rolled back on ok-gpu); the cross-cluster node-not-ready ↔ VM
+correlation had no live trigger; AI answer quality is model-dependent
+(gpt-oss:20b recommended); native Windows unsupported.
+
+## 6. Owner actions (in order, each only on explicit authorization)
+
+1. Complete v1.0.0, then v1.0.1 (PR #9, `release/v1.0.1`).
+2. Decide whether v1.1.0 (frozen Run 9, `667e5ec`) is released on its own or
+   superseded by v1.2.0, which contains it.
+3. Integration PR for `run-10/ai-diagnostics`; merge `release/v1.2.0`.
+4. Dispatch `ok2 release (gated)`: `app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a`,
+   `tooling_sha=<merge commit>`, then the macOS signing, `authorize_signing`,
+   `verify.sh`, tag `v1.2.0`, GitHub Release, formula.
