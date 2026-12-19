@@ -183,18 +183,41 @@ func vramText(mt topology.Meter) string {
 	return "–"
 }
 
-func (r gpuRow) temp() string {
-	if r.gpu == nil || !r.gpu.HasTemp || r.gpu.Util.State == topology.FeedAbsent && r.gpu.Mem.State == topology.FeedAbsent {
+// measured renders a DCGM scalar with its sample's freshness: "~" when stale,
+// "–" when not measured.
+func (r gpuRow) measured(has bool, format string, v float64) string {
+	if r.gpu == nil || !has {
 		return "–"
 	}
-	return fmt.Sprintf("%.0f°C", r.gpu.TempC)
+	switch r.gpu.Measured {
+	case topology.FeedFresh:
+		return fmt.Sprintf(format, v)
+	case topology.FeedStale:
+		return "~" + fmt.Sprintf(format, v)
+	}
+	return "–"
+}
+
+func (r gpuRow) temp() string {
+	return r.measured(r.gpu != nil && r.gpu.HasTemp, "%.0f°C", tempOf(r.gpu))
 }
 
 func (r gpuRow) power() string {
-	if r.gpu == nil || !r.gpu.HasPower || r.gpu.Util.State == topology.FeedAbsent && r.gpu.Mem.State == topology.FeedAbsent {
-		return "–"
+	return r.measured(r.gpu != nil && r.gpu.HasPower, "%.0fW", powerOf(r.gpu))
+}
+
+func tempOf(g *topology.PhysicalGPU) float64 {
+	if g == nil {
+		return 0
 	}
-	return fmt.Sprintf("%.0fW", r.gpu.PowerW)
+	return g.TempC
+}
+
+func powerOf(g *topology.PhysicalGPU) float64 {
+	if g == nil {
+		return 0
+	}
+	return g.PowerW
 }
 
 func (r gpuRow) util() topology.Meter {
@@ -573,7 +596,7 @@ func (m *Model) gpuDetailLines() []string {
 			out = append(out, t.style("muted").Render("no HAMi allocations on this GPU"))
 		}
 		for _, s := range g.Shares {
-			out = append(out, row(nsName(s.Namespace, s.Pod), fmt.Sprintf("allocated %d MiB · %d%% cores · used %s · virtual util %s",
+			out = append(out, row(nsName(s.Namespace, s.Pod)+" "+s.ContainerName, fmt.Sprintf("allocated %d MiB · %d%% cores · used %s · virtual util %s",
 				s.MemMiB, s.Cores, vramText(s.MemUsed), pctText(s.Util))))
 		}
 	}

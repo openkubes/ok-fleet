@@ -28,7 +28,7 @@ func gpuFixture(name string) topology.ClusterView {
 	dcgm.Labels = map[string]string{"nvidia.com/gpu.product": "NVIDIA-A10", "nvidia.com/gpu.memory": "23028"}
 	dcgm.Resources = []topology.GPUResource{{Name: "nvidia.com/gpu", Kind: topology.ResGPU, Capacity: 1, Allocatable: 1}}
 	dcgm.GPUs = []topology.PhysicalGPU{{UUID: "GPU-aaaa-1111-2222", Model: "NVIDIA A10", Index: "0", Sources: []string{"DCGM"},
-		Util: meter(37, 100, fresh), Mem: meter(6, 22, fresh), TempC: 54, HasTemp: true, PowerW: 61.5, HasPower: true, Observed: []string{"ai/llm"}}}
+		Util: meter(37, 100, fresh), Mem: meter(6, 22, fresh), TempC: 54, HasTemp: true, PowerW: 61.5, HasPower: true, Measured: fresh, Observed: []string{"ai/llm"}}}
 
 	hami := host("hami")
 	hami.Resources = []topology.GPUResource{{Name: "nvidia.com/gpu", Kind: topology.ResGPU, Capacity: 10, Allocatable: 10, Allocated: 1},
@@ -203,14 +203,15 @@ func TestGPUViewsExplainMissingRestrictedAndStaleMetrics(t *testing.T) {
 	c := gpuFixture("g")
 	c.DCGM, c.DCGMNote = topology.FeedRestricted, "DCGM metrics need the optional get pods/proxy in gpu-operator"
 	c.GPUHosts[0].GPUs[0].Util.State, c.GPUHosts[0].GPUs[0].Mem.State = topology.FeedStale, topology.FeedStale
+	c.GPUHosts[0].GPUs[0].Measured = topology.FeedStale
 	m := gpuModel(t, false, topology.Snapshot{Clusters: []topology.ClusterView{c}})
 	f := plain(m, 220, 200)
 	if !strings.Contains(f, "DCGM restricted") || !strings.Contains(f, "pods/proxy") || !strings.Contains(f, "~37%") || !strings.Contains(f, "~6.0/22Gi") {
 		t.Fatalf("restricted/stale must be explicit\n%s", f)
 	}
 	m.topologyKey("enter")
-	if d := plain(m, 140, 60); strings.Contains(d, "54°C") && !strings.Contains(d, "~37%") {
-		t.Fatalf("stale details\n%s", d)
+	if d := plain(m, 140, 60); !strings.Contains(d, "~54°C") || !strings.Contains(d, "~62W") || strings.Contains(d, " 54°C") {
+		t.Fatalf("stale temperature and power must be marked\n%s", d)
 	}
 }
 

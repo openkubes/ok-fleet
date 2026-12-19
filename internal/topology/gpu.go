@@ -51,7 +51,8 @@ type GPUConsumer struct {
 // (from HAMi's own Pod annotation), with the HAMi monitor's measurements.
 type VGPUShare struct {
 	Namespace, Pod string
-	Container      int // index in HAMi's annotation
+	Container      int    // index in HAMi's annotation
+	ContainerName  string // the Pod's container at that index
 	MemMiB, Cores  int64
 	MemUsed        Meter // GiB of the share's memory limit (HAMi monitor)
 	Util           Meter // percent of the GPU (HAMi monitor)
@@ -72,8 +73,9 @@ type PhysicalGPU struct {
 	Mem                Meter    // GiB used of total, DCGM
 	TempC, PowerW      float64
 	HasTemp, HasPower  bool
-	Healthy            string // HAMi health: "yes", "no", ""
-	HAMiSlots          int64  // HAMi split count
+	Measured           FeedState // freshness of the DCGM sample (temperature, power)
+	Healthy            string    // HAMi health: "yes", "no", ""
+	HAMiSlots          int64     // HAMi split count
 	HAMiCores          int64
 	Shares             []VGPUShare
 	MIG                []MIGInstance
@@ -100,6 +102,7 @@ type dcgmGPU struct {
 	util, used, free, reserved    float64
 	temp, power                   float64
 	hasUtil, hasFB, hasTemp, hasP bool
+	hasFree                       bool
 	mig                           map[string]*MIGInstance
 	pods                          map[string]bool
 }
@@ -168,7 +171,7 @@ func addDCGM(acc map[string]*dcgmGPU, name string, l map[string]string, v float6
 	case "DCGM_FI_DEV_FB_USED":
 		g.used, g.hasFB = v, true
 	case "DCGM_FI_DEV_FB_FREE":
-		g.free = v
+		g.free, g.hasFree = v, true
 	case "DCGM_FI_DEV_FB_RESERVED":
 		g.reserved = v
 	case "DCGM_FI_DEV_GPU_TEMP":
@@ -181,11 +184,11 @@ func addDCGM(acc map[string]*dcgmGPU, name string, l map[string]string, v float6
 
 // addHAMi folds one HAMi monitor line into acc (namespace/pod@uuid).
 func addHAMi(acc map[string]*hamiUsage, name string, l map[string]string, v float64) {
-	ns, pod, uuid := l["podnamespace"], l["podname"], l["deviceuuid"]
+	ns, pod, ctr, uuid := l["podnamespace"], l["podname"], l["ctrname"], l["deviceuuid"]
 	if ns == "" || pod == "" || uuid == "" || len(acc) >= maxObjectsPerResource {
 		return
 	}
-	k := ns + "/" + pod + "@" + uuid
+	k := ns + "/" + pod + "/" + ctr + "@" + uuid
 	u := acc[k]
 	if u == nil {
 		u = &hamiUsage{}
@@ -241,9 +244,13 @@ func parseHAMiRegister(s string) []hamiDevice {
 			continue
 		}
 		d := hamiDevice{uuid: f[0], model: f[4]}
-		d.count, _ = strconv.ParseInt(f[1], 10, 64)
-		d.memMiB, _ = strconv.ParseInt(f[2], 10, 64)
-		d.cores, _ = strconv.ParseInt(f[3], 10, 64)
+		var e1, e2, e3 error
+		d.count, e1 = strconv.ParseInt(f[1], 10, 64)
+		d.memMiB, e2 = strconv.ParseInt(f[2], 10, 64)
+		d.cores, e3 = strconv.ParseInt(f[3], 10, 64)
+		if e1 != nil || e2 != nil || e3 != nil {
+			continue
+		}
 		if last := f[len(f)-1]; last == "true" || last == "false" {
 			d.health = map[string]string{"true": "yes", "false": "no"}[last]
 		}
@@ -276,8 +283,12 @@ func parseHAMiAlloc(s string) []hamiAlloc {
 				continue
 			}
 			a := hamiAlloc{container: ci, uuid: f[0]}
-			a.memMiB, _ = strconv.ParseInt(f[2], 10, 64)
-			a.cores, _ = strconv.ParseInt(f[3], 10, 64)
+			var e1, e2 error
+			a.memMiB, e1 = strconv.ParseInt(f[2], 10, 64)
+			a.cores, e2 = strconv.ParseInt(f[3], 10, 64)
+			if e1 != nil || e2 != nil {
+				continue
+			}
 			out = append(out, a)
 		}
 	}
@@ -427,11 +438,11 @@ func buildGPU(c gpuCaches) []GPUHost {
 				if d.hasUtil {
 					g.Util = Meter{Used: min(100, d.util), Allocatable: 100, Unit: "%", State: state}
 				}
-				if total := d.used + d.free + d.reserved; d.hasFB && total > 0 {
+				if total := d.used + d.free + d.reserved; d.hasFB && d.hasFree && total > 0 {
 					g.MemoryMiB = total
 					g.Mem = Meter{Used: d.used / 1024, Allocatable: total / 1024, Unit: "GiB", State: state}
 				}
-				g.TempC, g.HasTemp, g.PowerW, g.HasPower = d.temp, d.hasTemp, d.power, d.hasP
+				g.TempC, g.HasTemp, g.PowerW, g.HasPower, g.Measured = d.temp, d.hasTemp, d.power, d.hasP, state
 				for _, m := range d.mig {
 					mi := *m
 					mi.Util.State = state
@@ -456,13 +467,18 @@ func buildGPU(c gpuCaches) []GPUHost {
 			}
 			for _, a := range parseHAMiAlloc(p.hamiAlloc) {
 				g, ok := byUUID[a.uuid]
-				if !ok || !contains(g.Sources, "HAMi") {
+				if !ok || !contains(g.Sources, "HAMi") || !hamiRequest(p.gpu) {
 					h.Unverified++
 					continue
 				}
 				sh := VGPUShare{Namespace: p.namespace, Pod: p.name, Container: a.container, MemMiB: a.memMiB, Cores: a.cores,
 					MemUsed: Meter{Unit: "GiB", State: FeedAbsent}, Util: Meter{Unit: "%", State: FeedAbsent}}
-				if u, ok := hs.shares[nsName(p.namespace, p.name)+"@"+a.uuid]; hasMon && ok {
+				ctr := ""
+				if a.container < len(p.containers) {
+					ctr = p.containers[a.container]
+				}
+				sh.ContainerName = ctr
+				if u, ok := hs.shares[nsName(p.namespace, p.name)+"/"+ctr+"@"+a.uuid]; hasMon && ok && ctr != "" {
 					if u.hasUsed && u.hasLimit && u.limit > 0 {
 						sh.MemUsed = Meter{Used: u.used / (1 << 30), Allocatable: u.limit / (1 << 30), Unit: "GiB", State: monState}
 					}
@@ -497,6 +513,18 @@ func buildGPU(c gpuCaches) []GPUHost {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
 	return out
+}
+
+// hamiRequest reports a Pod requesting a resource HAMi schedules. HAMi writes
+// its allocation annotation only for such Pods; an annotation on any other Pod
+// is not a HAMi allocation (any Pod author can set annotations).
+func hamiRequest(req map[string]int64) bool {
+	for _, k := range []string{"nvidia.com/gpu", "nvidia.com/gpumem", "nvidia.com/gpucores", "nvidia.com/gpumem-percentage"} {
+		if req[k] > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func contains(list []string, s string) bool {

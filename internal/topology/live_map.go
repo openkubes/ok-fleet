@@ -56,6 +56,7 @@ type podRec struct {
 	ports                      []int32          // declared container ports
 	app                        string           // app / app.kubernetes.io/name / component labels
 	hamiAlloc                  string           // HAMi vGPU allocation annotation
+	containers                 []string         // container names, in spec order
 	phase                      Phase
 	ready, terminating         bool
 }
@@ -263,6 +264,7 @@ func decodePod(raw []byte) (podRec, bool) {
 	rec.hamiAlloc = p.Metadata.Annotations["hami.io/vgpu-devices-allocated"]
 	rec.gpu = podExtended(p.Spec.Containers, p.Spec.InitContainers)
 	for _, c := range p.Spec.Containers {
+		rec.containers = append(rec.containers, c.Name)
 		for _, port := range c.Ports {
 			rec.ports = append(rec.ports, port.ContainerPort)
 		}
@@ -302,6 +304,7 @@ func decodePod(raw []byte) (podRec, bool) {
 }
 
 type containerJSON struct {
+	Name      string `json:"name"`
 	Resources struct {
 		Requests map[string]string `json:"requests"`
 		Limits   map[string]string `json:"limits"`

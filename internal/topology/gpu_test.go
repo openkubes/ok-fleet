@@ -162,12 +162,15 @@ func TestHAMiSharesAreVerifiedAgainstTheNodeRegister(t *testing.T) {
 			// a forged annotation naming a GPU that HAMi never registered on this node
 			gpuPod(t, "tenant", "forged", "h1", "Running", map[string]string{"nvidia.com/gpu": "1"},
 				map[string]any{"hami.io/vgpu-devices-allocated": "GPU-ffff,NVIDIA,24000,100:;"}),
+			// a forged annotation naming a registered GPU on a Pod with no GPU request
+			gpuPod(t, "tenant", "no-request", "h1", "Running", map[string]string{"cpu": "1"},
+				map[string]any{"hami.io/vgpu-devices-allocated": "GPU-aaaa,NVIDIA,24000,100:;"}),
 		},
 	})
 	e.hami = map[string]hamiSample{"h1": {at: e.now(), shares: map[string]*hamiUsage{
-		"ai/a@GPU-aaaa": {used: 1 << 30, limit: 3000 << 20, util: 42, hasUsed: true, hasLimit: true, hasUtil: true}}}}
+		"ai/a/c@GPU-aaaa": {used: 1 << 30, limit: 3000 << 20, util: 42, hasUsed: true, hasLimit: true, hasUtil: true}}}}
 	h := e.view().GPUHosts[0]
-	if len(h.GPUs) != 1 || h.Unverified != 1 {
+	if len(h.GPUs) != 1 || h.Unverified != 2 {
 		t.Fatalf("GPUs=%d unverified=%d", len(h.GPUs), h.Unverified)
 	}
 	g := h.GPUs[0]
@@ -350,5 +353,71 @@ func TestGPULiveSourceWithoutGPUsOrKubeVirt(t *testing.T) {
 			t.Fatalf("not settled: %+v", cv)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// DCGM VRAM needs both used and free; stale temperature/power carry the sample state.
+func TestDCGMIncompleteMemoryAndStaleScalars(t *testing.T) {
+	e := gpuEngine(t, nil)
+	syncAll(e, map[string][]json.RawMessage{"nodes": {gpuNode(t, "h1", map[string]string{"nvidia.com/gpu": "1"}, nil, nil)}})
+	acc := map[string]*dcgmGPU{}
+	for _, l := range []string{
+		`DCGM_FI_DEV_FB_USED{gpu="0",UUID="GPU-a"} 20000`,
+		`DCGM_FI_DEV_GPU_TEMP{gpu="0",UUID="GPU-a"} 70`,
+	} {
+		name, lab, v, _ := parseSeriesIn([]byte(l), dcgmSeries)
+		addDCGM(acc, name, lab, v, "h1", "p")
+	}
+	e.dcgm = map[string]dcgmSample{"h1": {at: e.now(), gpus: acc}}
+	g := e.view().GPUHosts[0].GPUs[0]
+	if g.Mem.State != FeedAbsent || g.MemoryMiB != 0 {
+		t.Fatalf("VRAM without FB_FREE must be unavailable, not 100%%: %+v", g)
+	}
+	if g.Measured != FeedFresh || !g.HasTemp {
+		t.Fatalf("fresh temperature: %+v", g)
+	}
+	e.dcgm = map[string]dcgmSample{"h1": {at: e.now(), gpus: acc, stale: true}}
+	if g := e.view().GPUHosts[0].GPUs[0]; g.Measured != FeedStale {
+		t.Fatalf("stale sample: %+v", g.Measured)
+	}
+}
+
+// HAMi monitor usage belongs to the container it was measured for.
+func TestHAMiUsageIsPerContainer(t *testing.T) {
+	e := gpuEngine(t, nil)
+	reg := `[{"id":"GPU-aaaa","count":10,"devmem":24576,"devcore":100,"type":"A10","health":true}]`
+	pod := jsonOf(t, map[string]any{
+		"metadata": map[string]any{"name": "two", "namespace": "ai", "uid": "u2",
+			"annotations": map[string]any{"hami.io/vgpu-devices-allocated": "GPU-aaaa,NVIDIA,4096,10:;GPU-aaaa,NVIDIA,4096,10:;"}},
+		"spec": map[string]any{"nodeName": "h1", "containers": []any{
+			map[string]any{"name": "first", "resources": map[string]any{"limits": map[string]any{"nvidia.com/gpu": "1"}}},
+			map[string]any{"name": "second", "resources": map[string]any{"limits": map[string]any{"nvidia.com/gpu": "1"}}}}},
+		"status": map[string]any{"phase": "Running"},
+	})
+	syncAll(e, map[string][]json.RawMessage{
+		"nodes": {gpuNode(t, "h1", map[string]string{"nvidia.com/gpu": "10"}, nil, map[string]any{"hami.io/node-nvidia-register": reg})},
+		"pods":  {pod},
+	})
+	acc := map[string]*hamiUsage{}
+	for _, l := range []string{
+		`vGPU_device_memory_usage_in_bytes{podnamespace="ai",podname="two",ctrname="first",deviceuuid="GPU-aaaa"} 1073741824`,
+		`vGPU_device_memory_limit_in_bytes{podnamespace="ai",podname="two",ctrname="first",deviceuuid="GPU-aaaa"} 4294967296`,
+		`vGPU_device_memory_usage_in_bytes{podnamespace="ai",podname="two",ctrname="second",deviceuuid="GPU-aaaa"} 3221225472`,
+		`vGPU_device_memory_limit_in_bytes{podnamespace="ai",podname="two",ctrname="second",deviceuuid="GPU-aaaa"} 4294967296`,
+	} {
+		name, lab, v, _ := parseSeriesIn([]byte(l), hamiSeries)
+		addHAMi(acc, name, lab, v)
+	}
+	e.hami = map[string]hamiSample{"h1": {at: e.now(), shares: acc}}
+	sh := e.view().GPUHosts[0].GPUs[0].Shares
+	if len(sh) != 2 || sh[0].MemUsed.Allocatable != 4 || sh[1].MemUsed.Allocatable != 4 {
+		t.Fatalf("shares = %+v", sh)
+	}
+	got := map[string]float64{sh[0].ContainerName: sh[0].MemUsed.Used, sh[1].ContainerName: sh[1].MemUsed.Used}
+	if got["first"] != 1 || got["second"] != 3 {
+		t.Fatalf("per-container usage = %v", got)
+	}
+	if parseHAMiAlloc("GPU-1,NVIDIA,lots,10:;") != nil || parseHAMiRegister("GPU-1,x,15360,100,T4,0,true:") != nil {
+		t.Fatal("unparseable numbers must skip the entry")
 	}
 }

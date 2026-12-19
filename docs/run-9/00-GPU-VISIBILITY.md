@@ -58,8 +58,12 @@ scraped only if **all** hold:
    whose `Hostname` label names another host are rejected and counted.
 
 Look-alike Pods elsewhere are counted ("outside trusted namespaces ignored"),
-never read. HAMi Pod allocation annotations count only if they name a GPU in the
-HAMi register of the Pod's own node; others are reported as unverified.
+never read. A HAMi Pod allocation annotation (an ordinary, author-writable
+annotation) counts only if the Pod requests a HAMi-scheduled resource and the
+annotation names a GPU in the HAMi register of the Pod's own node; others are
+reported as unverified. HAMi monitor usage is matched per container. DCGM VRAM
+is shown only when both used and free memory are reported; temperature and
+power carry the sample's freshness (`~` when stale).
 
 ## Security
 
