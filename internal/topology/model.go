@@ -36,6 +36,20 @@ const (
 	FeedFresh  FeedState = "Fresh"
 	FeedStale  FeedState = "Stale"
 	FeedAbsent FeedState = "Absent"
+	// FeedRestricted: the feed's optional read is not granted (RBAC).
+	FeedRestricted FeedState = "Restricted"
+)
+
+// KubeVirtState is whether a cluster serves KubeVirt and whether its virtual
+// machines are readable. Empty when VMs are not observed (workload topology).
+type KubeVirtState string
+
+const (
+	KubeVirtSyncing     KubeVirtState = "Syncing"
+	KubeVirtLive        KubeVirtState = "Live"
+	KubeVirtAbsent      KubeVirtState = "Absent"      // kubevirt.io/v1 is not served
+	KubeVirtRestricted  KubeVirtState = "Restricted"  // RBAC denies the VM reads
+	KubeVirtUnavailable KubeVirtState = "Unavailable" // read failing; retrying
 )
 
 // SyncState is the cache-synchronisation state of a cluster's observation,
@@ -102,6 +116,46 @@ type ClusterView struct {
 	// Note carries a verbatim, observed reason when Watch is Restricted or
 	// Disconnected (e.g. an RBAC message). Empty otherwise.
 	Note string
+
+	// KubeVirt virtual machines (VM topology only). KubeVirt does not affect
+	// Watch: a cluster without KubeVirt is healthy, it just has no VMs.
+	KubeVirt     KubeVirtState
+	KubeVirtNote string
+	VMs          []VM
+	Guest        FeedState // virt-handler VM metrics (optional pods/proxy read)
+	GuestNote    string
+	Launcher     FeedState // virt-launcher Pod usage (metrics.k8s.io)
+}
+
+// VM is one KubeVirt virtual machine: a VirtualMachine joined by UID with its
+// VirtualMachineInstance, or a standalone VMI. It appears exactly once, also
+// during a live migration.
+type VM struct {
+	Namespace, Name string
+	UID             string // VirtualMachine UID, or the VMI UID of a standalone VMI
+	VMIUID          string // "" when no instance exists (stopped)
+	Standalone      bool   // a VMI without a VirtualMachine
+	Status          string // KubeVirt printableStatus (or VMI phase), verbatim
+	Ready           bool
+	RunStrategy     string
+	Host            string // VMI status.nodeName; "" when not placed on a node
+	MigratingTo     string // target node of a live migration in progress
+	Terminating     bool
+	Created         time.Time
+	VCPUs           int     // configured; 0 when not specified (e.g. instancetype) and not running
+	MemoryGiB       float64 // configured guest memory; 0 when unknown
+	Instancetype    string
+	GuestAgent      bool
+	Reason          string
+	Launcher        string // virt-launcher Pod on Host
+	// Observed VM utilization from KubeVirt (virt-handler): CPU is vCPU time
+	// used / configured vCPUs; Mem is guest memory in use / guest memory total
+	// (balloon statistics). ResidentGiB is the VM process's host memory.
+	CPU, Mem    Meter
+	ResidentGiB float64
+	// Launcher Pod resource usage (metrics.k8s.io), never guest utilization.
+	// Allocatable is 0: shown as absolute values.
+	LauncherCPU, LauncherMem Meter
 }
 
 // Meter is a used/allocatable measure with its own freshness.

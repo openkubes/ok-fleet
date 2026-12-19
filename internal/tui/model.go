@@ -322,6 +322,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.screen == namespaces {
 		return m.namespaceKey(msg)
 	}
+	if m.screen == topologyScreen && m.topo != nil && m.topo.filtering {
+		return m.topologyKey(k) // typing a filter: q is a letter, not Quit
+	}
 	if k == "q" {
 		return tea.Quit
 	}

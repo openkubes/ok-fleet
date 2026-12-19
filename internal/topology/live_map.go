@@ -21,9 +21,11 @@ type metaJSON struct {
 	DeletionTimestamp *string           `json:"deletionTimestamp"`
 	Labels            map[string]string `json:"labels"`
 	Annotations       map[string]string `json:"annotations"`
+	CreationTimestamp string            `json:"creationTimestamp"`
 	OwnerReferences   []struct {
 		Kind string `json:"kind"`
 		Name string `json:"name"`
+		UID  string `json:"uid"`
 	} `json:"ownerReferences"`
 }
 
@@ -44,6 +46,7 @@ type podRec struct {
 	uid, name, namespace       string
 	node, ownerKind, ownerName string
 	revision, reason           string
+	ownerUID, kubevirt         string // owner UID; value of the kubevirt.io label
 	phase                      Phase
 	ready, terminating         bool
 }
@@ -234,7 +237,9 @@ func decodePod(raw []byte) (podRec, bool) {
 	if len(p.Metadata.OwnerReferences) > 0 {
 		rec.ownerKind = p.Metadata.OwnerReferences[0].Kind
 		rec.ownerName = p.Metadata.OwnerReferences[0].Name
+		rec.ownerUID = p.Metadata.OwnerReferences[0].UID
 	}
+	rec.kubevirt = p.Metadata.Labels["kubevirt.io"]
 	switch p.Status.Phase {
 	case "Running":
 		rec.phase = PhaseRunning

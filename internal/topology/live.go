@@ -53,6 +53,8 @@ type Target struct {
 // by *kube.WatchClient; a fake is injected in tests).
 type liveClient interface {
 	List(ctx context.Context, d resource.Definition, ns string, maxPages, maxItems int, fn func(json.RawMessage) error) (string, bool, kube.State)
+	ListLabeled(ctx context.Context, d resource.Definition, selector string, maxPages, maxItems int, fn func(json.RawMessage) error) (string, bool, kube.State)
+	Scrape(ctx context.Context, namespace, pod string, fn func(line []byte) error) kube.State
 	Watch(ctx context.Context, d resource.Definition, ns, rv string, timeoutSeconds int, fn func(string, json.RawMessage) error) (string, kube.State)
 	Close()
 }
@@ -61,6 +63,7 @@ type resState struct {
 	synced, partial bool
 	health          WatchHealth
 	note            string
+	state           kube.State // last failed read; "" after a successful list
 }
 
 type clusterEngine struct {
@@ -78,6 +81,34 @@ type clusterEngine struct {
 	lastActiveRev  map[string]string
 	metricsSamples map[string]nodeSample // nodeName → observed usage
 	metricsFeed    FeedState             // Absent until a poll succeeds
+
+	// VM observation (VM topology only): core labels decide cluster health; the
+	// optional KubeVirt facets never do.
+	labels, core []string
+	vmMode       bool
+	vms          map[string]vmRec
+	vmis         map[string]vmiRec
+	guest        map[string]guestSample
+	guestFeed    FeedState
+	guestNote    string
+	launcher     map[string]launcherSample
+	launcherFeed FeedState
+	now          func() time.Time
+}
+
+// newVMEngine observes nodes, Pods (launcher and virt-handler correlation) and
+// the KubeVirt VMs and VMIs of one cluster, plus node, guest and launcher
+// metrics. Workload collections are not read.
+func newVMEngine(t Target, c liveClient) *clusterEngine {
+	e := newClusterEngine(t, c)
+	e.vmMode = true
+	e.core = []string{"nodes", "pods"}
+	e.labels = append(append([]string{}, e.core...), vmLabels...)
+	e.res = map[string]*resState{}
+	for _, l := range e.labels {
+		e.res[l] = &resState{health: WatchReconnecting}
+	}
+	return e
 }
 
 func newClusterEngine(t Target, c liveClient) *clusterEngine {
@@ -88,6 +119,10 @@ func newClusterEngine(t Target, c liveClient) *clusterEngine {
 		services: map[string]serviceRec{}, endpointSlices: map[string]endpointSliceRec{},
 		res: map[string]*resState{}, lastActiveRev: map[string]string{},
 		metricsSamples: map[string]nodeSample{}, metricsFeed: FeedAbsent,
+		labels: watchLabels, core: watchLabels,
+		vms: map[string]vmRec{}, vmis: map[string]vmiRec{}, guest: map[string]guestSample{},
+		guestFeed: FeedAbsent, launcher: map[string]launcherSample{}, launcherFeed: FeedAbsent,
+		now: time.Now,
 	}
 	for _, l := range watchLabels {
 		e.res[l] = &resState{health: WatchReconnecting}
@@ -111,19 +146,27 @@ func (e *clusterEngine) definition(label string) resource.Definition {
 		return d
 	case "replicasets":
 		return defReplicaSets
+	case "virtualmachines":
+		return defVMs
+	case "virtualmachineinstances":
+		return defVMIs
 	default: // endpointslices
 		return defEndpointSlices
 	}
 }
 
 func (e *clusterEngine) run(ctx context.Context, wg *sync.WaitGroup) {
-	for _, label := range watchLabels {
+	for _, label := range e.labels {
 		label, d := label, e.definition(label)
 		wg.Add(1)
 		go func() { defer wg.Done(); e.loop(ctx, label, d) }()
 	}
 	wg.Add(1)
 	go func() { defer wg.Done(); e.metricsLoop(ctx) }()
+	if e.vmMode {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.vmMetricsLoop(ctx) }()
+	}
 }
 
 // metricsLoop polls node utilization from the metrics.k8s.io API on a fixed
@@ -192,7 +235,7 @@ func (e *clusterEngine) loop(ctx context.Context, label string, d resource.Defin
 			return nil
 		})
 		if st != kube.Responded {
-			e.setState(label, resState{health: healthFor(st), note: noteFor(st)})
+			e.setState(label, resState{health: healthFor(st), note: noteFor(st), state: st})
 			if !sleepCtx(ctx, backoff) {
 				return
 			}
@@ -216,7 +259,7 @@ func (e *clusterEngine) loop(ctx context.Context, label string, d resource.Defin
 			case kube.Expired:
 				relist = true // 410 → relist (Replace)
 			default:
-				e.setState(label, resState{synced: true, health: healthFor(wst), note: noteFor(wst)})
+				e.setState(label, resState{synced: true, health: healthFor(wst), note: noteFor(wst), state: wst})
 				if !sleepCtx(ctx, backoff) {
 					return
 				}
@@ -307,6 +350,28 @@ func (e *clusterEngine) replace(label string, items []json.RawMessage) bool {
 			}
 		}
 		e.endpointSlices = m
+	case "virtualmachines":
+		m := make(map[string]vmRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeVM(raw); ok {
+				m[nsName(r.namespace, r.name)] = r
+			}
+		}
+		e.vms = m
+	case "virtualmachineinstances":
+		m := make(map[string]vmiRec)
+		for _, raw := range items {
+			if capped(len(m)) {
+				break
+			}
+			if r, ok := decodeVMI(raw); ok {
+				m[nsName(r.namespace, r.name)] = r
+			}
+		}
+		e.vmis = m
 	}
 	return truncated
 }
@@ -338,6 +403,14 @@ func (e *clusterEngine) apply(label, ev string, raw json.RawMessage) {
 	case "endpointslices":
 		if r, ok := decodeEndpointSlice(raw); ok {
 			applyMap(ev, e.endpointSlices, sliceKey(r), r, func() { e.res["endpointslices"].partial = true })
+		}
+	case "virtualmachines":
+		if r, ok := decodeVM(raw); ok {
+			applyMap(ev, e.vms, nsName(r.namespace, r.name), r, func() { e.res["virtualmachines"].partial = true })
+		}
+	case "virtualmachineinstances":
+		if r, ok := decodeVMI(raw); ok {
+			applyMap(ev, e.vmis, nsName(r.namespace, r.name), r, func() { e.res["virtualmachineinstances"].partial = true })
 		}
 	}
 }
@@ -374,7 +447,7 @@ func (e *clusterEngine) view() ClusterView {
 	synced := map[string]bool{}
 	restricted := map[string]bool{}
 	partialL := map[string]bool{}
-	for _, l := range watchLabels {
+	for _, l := range e.core {
 		r := e.res[l]
 		health = worseHealth(health, r.health)
 		if !r.synced {
@@ -401,6 +474,16 @@ func (e *clusterEngine) view() ClusterView {
 		metrics: e.metricsSamples, metricsState: e.metricsFeed,
 	}
 	cv := buildClusterView(e.target.ID, e.target.Name, health, sync, note, derive, c)
+	if e.vmMode {
+		cv.KubeVirt, cv.KubeVirtNote = kubeVirtState(e.res)
+		cv.Guest, cv.GuestNote, cv.Launcher = e.guestFeed, e.guestNote, e.launcherFeed
+		if cv.KubeVirt == KubeVirtLive {
+			cv.VMs = buildVMs(vmCaches{
+				vms: e.vms, vmis: e.vmis, pods: e.pods, guest: e.guest,
+				launcher: e.launcher, launchers: e.launcherFeed, now: e.now(),
+			})
+		}
+	}
 
 	// Observed active-backend switch: remember the last derived active revision
 	// per service and surface PrevRev when it changes (G6-gated via derive).
@@ -487,6 +570,16 @@ type LiveSource struct {
 // NewLiveSource builds a watcher client per target and starts observing. It is
 // read-only; targets carry separately-authorized read-only credentials.
 func NewLiveSource(targets []Target) (*LiveSource, error) {
+	return newLiveSource(targets, newClusterEngine)
+}
+
+// NewVMLiveSource observes the KubeVirt virtual machines of the targets through
+// the same bounded, read-only engine (VM topology and the VM table).
+func NewVMLiveSource(targets []Target) (*LiveSource, error) {
+	return newLiveSource(targets, newVMEngine)
+}
+
+func newLiveSource(targets []Target, engine func(Target, liveClient) *clusterEngine) (*LiveSource, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &LiveSource{updates: make(chan Snapshot, 1), cancel: cancel, now: time.Now}
 	for _, t := range targets {
@@ -496,7 +589,7 @@ func NewLiveSource(targets []Target) (*LiveSource, error) {
 			l.Stop()
 			return nil, err
 		}
-		l.engines = append(l.engines, newClusterEngine(t, client))
+		l.engines = append(l.engines, engine(t, client))
 	}
 	l.start(ctx)
 	return l, nil

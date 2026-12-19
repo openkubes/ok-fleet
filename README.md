@@ -152,6 +152,24 @@ Live Topology follows the fleet: connect a target in the sidebar and it joins th
 
 The topology needs `get`, `list` and `watch` on Nodes, Pods, Services, Deployments, ReplicaSets and EndpointSlices, and `list` on Events; node utilization additionally needs `list` on `metrics.k8s.io` nodes. A facet the identity cannot read is shown as restricted, never as healthy. [Minimal read-only RBAC](docs/run-7/ok-fleet-topology-readonly-rbac.yaml)
 
+## Virtual machines (KubeVirt)
+
+Run `:vm-topology` to see the KubeVirt virtual machines of every connected cluster: each host with its CPU and memory, the VMs running on it with their state and guest CPU and memory, live migrations as `⇢ target` (each VM shown once), and stopped or unplaced VMs in their own card. Run `:vms` for the same VMs as a table with cluster, namespace, name, status, host, vCPUs, memory, guest CPU and memory, virt-launcher Pod usage and age. Press `v` to switch between the two and Enter for a VM's details.
+
+KubeVirt is detected automatically; a cluster without it says *KubeVirt not detected*, and a cluster whose VMs the identity cannot read says *VM read restricted*. Guest CPU and memory come from KubeVirt's own virt-handler metrics through the API server Pod proxy; launcher Pod usage is always labelled as such and never shown as guest utilization. Stale values are marked `~`, unavailable ones `–`.
+
+| Task | Keys |
+| --- | --- |
+| Move between VMs | ↑ ↓ |
+| Move between hosts (topology) | ← → |
+| Page, first or last VM | PgUp PgDn, Home End |
+| VM details | Enter, then Esc to return |
+| Switch table and topology | `v` |
+| Filter, sort, scroll columns (table) | `/`, `s` (then `d` for direction), ← → |
+| Return to the fleet overview | Esc |
+
+The VM views need `get`, `list` and `watch` on Nodes, Pods, `kubevirt.io` VirtualMachines and VirtualMachineInstances, and `list` on `metrics.k8s.io` nodes and Pods. Guest metrics additionally need the optional elevated read `get pods/proxy` in the KubeVirt namespace. [Read-only RBAC](docs/run-8/ok-fleet-vm-readonly-rbac.yaml) · [Design and metric semantics](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
+
 ## Topology Demo
 
 Run `:demo` to explore OK Fleet's topology without a Kubernetes cluster. Six simulated scenarios cover a healthy two-cluster fleet, a blue-green switch, a rolling update, a node drain, a restricted cluster and an event timeline. The view is labelled **DEMO — Simulation** and never contacts a cluster.

@@ -1,6 +1,6 @@
 # Run 7 preview binary — ACCEPTANCE ONLY, not a release.
 #
-# Builds an UNSIGNED macOS arm64 `ok2-preview` from the qualified run-7 commit
+# Builds an UNSIGNED macOS arm64 `ok2-preview` from a run-7 or run-8 commit
 # and uploads it with an on-runner SHA256 as a build artifact for the owner to
 # download and accept. This is NOT the Run 6 release path: no signing, no
 # notarization, no packaging, no publication. The Run 6 release workflow,
@@ -11,7 +11,7 @@ name: run-7 preview binary (macos arm64, unsigned)
 on:
   workflow_dispatch:
   push:
-    branches: ['run-7/**']
+    branches: ['run-7/**', 'run-8/**']
     paths-ignore:
       - 'docs/**'
 

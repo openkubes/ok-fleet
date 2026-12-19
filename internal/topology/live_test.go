@@ -73,6 +73,14 @@ func (f *fakeClient) List(ctx context.Context, d resource.Definition, ns string,
 	return "100", true, kube.Responded
 }
 
+func (f *fakeClient) ListLabeled(ctx context.Context, d resource.Definition, sel string, mp, mi int, fn func(json.RawMessage) error) (string, bool, kube.State) {
+	return "", false, kube.Forbidden
+}
+
+func (f *fakeClient) Scrape(ctx context.Context, ns, pod string, fn func([]byte) error) kube.State {
+	return kube.Forbidden
+}
+
 func (f *fakeClient) Watch(ctx context.Context, d resource.Definition, ns, rv string, ts int, fn func(string, json.RawMessage) error) (string, kube.State) {
 	if d.Plural != "pods" {
 		<-ctx.Done()
