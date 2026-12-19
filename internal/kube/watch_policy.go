@@ -2,6 +2,7 @@ package kube
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -54,6 +55,57 @@ var (
 	}
 )
 
+// ClusterPolicies are NVIDIA GPU Operator installations (cluster-scoped,
+// admin-created); their status names the operator namespace, a trust anchor for
+// the DCGM exporter. LIST only.
+var ClusterPolicies = resource.Definition{
+	GroupVersion: "nvidia.com/v1", Plural: "clusterpolicies",
+	ListKind: "ClusterPolicyList", ItemKind: "ClusterPolicy", Namespaced: false,
+}
+
+// Exporter identifies a GPU metrics exporter reachable through the Pod proxy.
+type Exporter struct {
+	Scheme, Port, NamePart string // the Pod name must contain NamePart
+}
+
+var (
+	// DCGM is the NVIDIA DCGM exporter (plain HTTP metrics on 9400).
+	DCGM = Exporter{Scheme: "http", Port: "9400", NamePart: "dcgm-exporter"}
+	// HAMiMonitor is the HAMi device plugin's vGPU monitor (9394).
+	HAMiMonitor = Exporter{Scheme: "http", Port: "9394", NamePart: "hami-device-plugin"}
+	exporters   = []Exporter{DCGM, HAMiMonitor}
+)
+
+// ExporterPath is the policy-allowed proxy path of one exporter Pod.
+func ExporterPath(e Exporter, namespace, pod string) (string, bool) {
+	if !slices.Contains(exporters, e) || len(validation.IsDNS1123Label(namespace)) != 0 ||
+		!strings.Contains(pod, e.NamePart) || len(validation.IsDNS1123Subdomain(pod)) != 0 {
+		return "", false
+	}
+	return "/api/v1/namespaces/" + namespace + "/pods/" + e.Scheme + ":" + pod + ":" + e.Port + "/proxy/metrics", true
+}
+
+// exporterRoute matches exactly an ExporterPath of a known exporter.
+func (g readPolicy) exporterRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, g.origin.Path+"/api/v1/namespaces/")
+	if !ok {
+		return false
+	}
+	ns, rest, ok := strings.Cut(rest, "/pods/")
+	if !ok {
+		return false
+	}
+	for _, e := range exporters {
+		target, found := strings.CutSuffix(rest, ":"+e.Port+"/proxy/metrics")
+		if pod, scheme := strings.CutPrefix(target, e.Scheme+":"); found && scheme {
+			if p, ok := ExporterPath(e, ns, pod); ok && g.origin.Path+p == path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // virt-handler metrics are reached only through the API server Pod proxy, on the
 // standard KubeVirt metrics port, for Pods named like the virt-handler DaemonSet.
 const (
@@ -91,6 +143,12 @@ func (g readPolicy) watchAllows(path, raw string) bool {
 	}
 	if path == g.origin.Path+definitionRoot(KubeVirts)+"/"+KubeVirts.Plural { // installations: LIST-only
 		return listQuery(raw)
+	}
+	if path == g.origin.Path+definitionRoot(ClusterPolicies)+"/"+ClusterPolicies.Plural { // GPU Operator: LIST-only
+		return listQuery(raw)
+	}
+	if g.exporterRoute(path) {
+		return raw == ""
 	}
 	if g.handlerMetricsRoute(path) {
 		return raw == ""

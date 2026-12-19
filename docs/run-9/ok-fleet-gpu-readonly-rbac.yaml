@@ -1,0 +1,74 @@
+# OK Fleet v1.1.0 — GPU visibility: dedicated read-only RBAC (PROPOSAL)
+#
+# REVIEW BEFORE APPLYING; ok2 never applies it. Read-only: no secrets, no write
+# verbs, no exec, no GPU or device-plugin configuration.
+#
+#   1. ClusterRole ok-fleet-gpus-readonly — GPU resources, allocations and
+#      consumers (nodes, Pods), GPU Operator installations (ClusterPolicy,
+#      LIST only), KubeVirt VMIs/KubeVirt CR for VM attribution and permitted
+#      host devices, host utilization. Required.
+#   2. Role ok-fleet-gpus-exporter-metrics in the DCGM exporter namespace —
+#      OPTIONAL ELEVATED read `get pods/proxy` (RBAC cannot narrow it to one
+#      Pod, port or path; ok2 sends only GET http:<dcgm-exporter pod>:9400/metrics
+#      to trusted exporters). Replace DCGM_NAMESPACE with the namespace of the
+#      DCGM exporter once it is deployed. Omit to run allocation-only.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ok-fleet-gpus
+  namespace: kube-system
+  labels: {app.kubernetes.io/name: ok-fleet, app.kubernetes.io/component: gpu-readonly}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ok-fleet-gpus-readonly
+  labels: {app.kubernetes.io/name: ok-fleet, app.kubernetes.io/component: gpu-readonly}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["nvidia.com"]
+    resources: ["clusterpolicies"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines", "virtualmachineinstances"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["kubevirts"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ok-fleet-gpus
+  labels: {app.kubernetes.io/name: ok-fleet, app.kubernetes.io/component: gpu-readonly}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ok-fleet-gpus-readonly}
+subjects:
+  - {kind: ServiceAccount, name: ok-fleet-gpus, namespace: kube-system}
+---
+# OPTIONAL ELEVATED READ — DCGM metrics (see header).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ok-fleet-gpus-exporter-metrics
+  namespace: DCGM_NAMESPACE
+  labels: {app.kubernetes.io/name: ok-fleet, app.kubernetes.io/component: gpu-readonly}
+rules:
+  - apiGroups: [""]
+    resources: ["pods/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ok-fleet-gpus-exporter-metrics
+  namespace: DCGM_NAMESPACE
+  labels: {app.kubernetes.io/name: ok-fleet, app.kubernetes.io/component: gpu-readonly}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ok-fleet-gpus-exporter-metrics}
+subjects:
+  - {kind: ServiceAccount, name: ok-fleet-gpus, namespace: kube-system}

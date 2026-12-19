@@ -176,6 +176,20 @@ func (c *WatchClient) Scrape(ctx context.Context, namespace, pod string, fn func
 	if !ok {
 		return Forbidden
 	}
+	return c.scrape(ctx, path, fn)
+}
+
+// ScrapeExporter reads one GPU exporter Pod's metrics (DCGM or the HAMi
+// monitor) through the Pod proxy, with the same caps as Scrape.
+func (c *WatchClient) ScrapeExporter(ctx context.Context, e Exporter, namespace, pod string, fn func(line []byte) error) State {
+	path, ok := ExporterPath(e, namespace, pod)
+	if !ok {
+		return Forbidden
+	}
+	return c.scrape(ctx, path, fn)
+}
+
+func (c *WatchClient) scrape(ctx context.Context, path string, fn func(line []byte) error) State {
 	rctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
 	if err := c.limiter.Wait(rctx); err != nil {

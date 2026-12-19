@@ -37,3 +37,16 @@ func TestHeaderBrandAndHelpLine(t *testing.T) {
 		t.Fatalf("help line = %q", first)
 	}
 }
+
+func TestGPUMetricsNamespaceFlagIsValidated(t *testing.T) {
+	var out strings.Builder
+	for _, bad := range [][]string{{"--gpu-metrics-namespace", "Bad_NS"}, {"--gpu-metrics-namespace", ""}, {"--gpu-metrics-namespace", "a/b"}} {
+		if err := Run(t.Context(), bad, strings.NewReader(""), &out, "OK Fleet"); err == nil {
+			t.Fatalf("%v must be rejected", bad)
+		}
+	}
+	out.Reset()
+	if err := Run(t.Context(), []string{"--help"}, strings.NewReader(""), &out, "OK Fleet"); err != nil || !strings.Contains(out.String(), "--gpu-metrics-namespace NS") {
+		t.Fatalf("help: %v\n%s", err, out.String())
+	}
+}

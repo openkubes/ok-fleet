@@ -55,6 +55,7 @@ type liveClient interface {
 	List(ctx context.Context, d resource.Definition, ns string, maxPages, maxItems int, fn func(json.RawMessage) error) (string, bool, kube.State)
 	ListLabeled(ctx context.Context, d resource.Definition, selector string, maxPages, maxItems int, fn func(json.RawMessage) error) (string, bool, kube.State)
 	Scrape(ctx context.Context, namespace, pod string, fn func(line []byte) error) kube.State
+	ScrapeExporter(ctx context.Context, e kube.Exporter, namespace, pod string, fn func(line []byte) error) kube.State
 	Watch(ctx context.Context, d resource.Definition, ns, rv string, timeoutSeconds int, fn func(string, json.RawMessage) error) (string, kube.State)
 	Close()
 }
@@ -94,6 +95,16 @@ type clusterEngine struct {
 	launcher     map[string]launcherSample
 	launcherFeed FeedState
 	now          func() time.Time
+
+	// GPU observation (GPU topology only).
+	gpuMode            bool
+	gpuConfigured      []string
+	gpuTrusted         []string
+	pci, mdev          map[string]bool
+	dcgm               map[string]dcgmSample
+	hami               map[string]hamiSample
+	dcgmFeed, hamiFeed FeedState
+	dcgmNote, hamiNote string
 }
 
 // newVMEngine observes nodes, Pods (launcher and virt-handler correlation) and
@@ -122,6 +133,7 @@ func newClusterEngine(t Target, c liveClient) *clusterEngine {
 		labels: watchLabels, core: watchLabels,
 		vms: map[string]vmRec{}, vmis: map[string]vmiRec{}, guest: map[string]guestSample{},
 		guestFeed: FeedAbsent, launcher: map[string]launcherSample{}, launcherFeed: FeedAbsent,
+		dcgmFeed: FeedAbsent, hamiFeed: FeedAbsent,
 		now: time.Now,
 	}
 	for _, l := range watchLabels {
@@ -166,6 +178,10 @@ func (e *clusterEngine) run(ctx context.Context, wg *sync.WaitGroup) {
 	if e.vmMode {
 		wg.Add(1)
 		go func() { defer wg.Done(); e.vmMetricsLoop(ctx) }()
+	}
+	if e.gpuMode {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.gpuMetricsLoop(ctx) }()
 	}
 }
 
@@ -474,6 +490,15 @@ func (e *clusterEngine) view() ClusterView {
 		metrics: e.metricsSamples, metricsState: e.metricsFeed,
 	}
 	cv := buildClusterView(e.target.ID, e.target.Name, health, sync, note, derive, c)
+	if e.gpuMode {
+		cv.GPUObserved = true
+		cv.DCGM, cv.DCGMNote, cv.HAMi, cv.HAMiNote = e.dcgmFeed, e.dcgmNote, e.hamiFeed, e.hamiNote
+		cv.GPUTrusted = e.gpuTrusted
+		cv.GPUHosts = buildGPU(gpuCaches{
+			nodes: e.nodes, pods: e.pods, vmis: e.vmis, pci: e.pci, mdev: e.mdev,
+			dcgm: e.dcgm, hami: e.hami, metrics: e.metricsSamples, feed: e.metricsFeed, now: e.now(),
+		})
+	}
 	if e.vmMode {
 		cv.KubeVirt, cv.KubeVirtNote = kubeVirtState(e.res)
 		cv.Guest, cv.GuestNote, cv.Launcher = e.guestFeed, e.guestNote, e.launcherFeed

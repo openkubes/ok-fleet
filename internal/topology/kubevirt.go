@@ -31,6 +31,7 @@ type vmRec struct {
 	uid, namespace, name        string
 	status, runStrategy, reason string
 	instancetype, memory        string
+	gpuDevices                  []string // deviceName of spec gpus and hostDevices
 	ready                       bool
 	vcpus                       int
 	created                     time.Time
@@ -61,6 +62,14 @@ func (c *cpuJSON) vcpus() int {
 }
 
 type domainJSON struct {
+	Devices struct {
+		GPUs []struct {
+			DeviceName string `json:"deviceName"`
+		} `json:"gpus"`
+		HostDevices []struct {
+			DeviceName string `json:"deviceName"`
+		} `json:"hostDevices"`
+	} `json:"devices"`
 	CPU    *cpuJSON `json:"cpu"`
 	Memory *struct {
 		Guest string `json:"guest"`
@@ -126,6 +135,13 @@ func decodeVM(raw []byte) (vmRec, bool) {
 	}
 	if v.Spec.Instancetype != nil {
 		r.instancetype = v.Spec.Instancetype.Name
+	}
+	devs := v.Spec.Template.Spec.Domain.Devices
+	for _, g := range devs.GPUs {
+		r.gpuDevices = append(r.gpuDevices, g.DeviceName)
+	}
+	for _, h := range devs.HostDevices {
+		r.gpuDevices = append(r.gpuDevices, h.DeviceName)
 	}
 	for _, c := range v.Status.Conditions {
 		if c.Type == "Failure" && c.Status == "True" {
@@ -236,11 +252,16 @@ var guestSeries = map[string]bool{
 // parseSeries parses one Prometheus text-format sample line of an allowlisted
 // series: name{label="value",...} value [timestamp]. Anything else is skipped.
 func parseSeries(line []byte) (string, map[string]string, float64, bool) {
+	return parseSeriesIn(line, guestSeries)
+}
+
+// parseSeriesIn parses one sample line of a series in allow; anything else is skipped.
+func parseSeriesIn(line []byte, allow map[string]bool) (string, map[string]string, float64, bool) {
 	if len(line) == 0 || line[0] == '#' {
 		return "", nil, 0, false
 	}
 	end := bytes.IndexAny(line, "{ ")
-	if end <= 0 || !guestSeries[string(line[:end])] {
+	if end <= 0 || !allow[string(line[:end])] {
 		return "", nil, 0, false
 	}
 	name, rest := string(line[:end]), line[end:]

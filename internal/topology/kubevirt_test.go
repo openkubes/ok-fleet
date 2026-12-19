@@ -439,6 +439,10 @@ func (f *vmClient) Scrape(ctx context.Context, ns, pod string, fn func([]byte) e
 	return kube.Responded
 }
 
+func (f *vmClient) ScrapeExporter(ctx context.Context, e kube.Exporter, ns, pod string, fn func([]byte) error) kube.State {
+	return kube.Forbidden
+}
+
 func (f *vmClient) Watch(ctx context.Context, d resource.Definition, ns, rv string, ts int, fn func(string, json.RawMessage) error) (string, kube.State) {
 	<-ctx.Done()
 	return rv, kube.Cancelled

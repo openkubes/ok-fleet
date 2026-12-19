@@ -127,3 +127,42 @@ func TestScrapeForbiddenAndOversized(t *testing.T) {
 		t.Fatalf("over-long line = %v, want Unexpected", st)
 	}
 }
+
+func TestWatchPolicyGPUExportersAreExact(t *testing.T) {
+	g := watcherPolicy(t, nil)
+	for _, c := range []struct{ path, raw string }{
+		{"/apis/nvidia.com/v1/clusterpolicies", "limit=250"},
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-dcgm-exporter-x1:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/monitoring/pods/http:dcgm-exporter-abcde:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/hami-system/pods/http:hami-device-plugin-q2:9394/proxy/metrics", ""},
+	} {
+		if !g.allows(c.path, c.raw) {
+			t.Errorf("should allow %s?%s", c.path, c.raw)
+		}
+	}
+	watch := enc(url.Values{"watch": {"true"}})
+	for _, c := range []struct{ path, raw string }{
+		{"/apis/nvidia.com/v1/clusterpolicies", watch},
+		{"/apis/nvidia.com/v1/clusterpolicies/cluster-policy", ""},
+		{"/apis/nvidia.com/v1alpha1/nvidiadrivers", "limit=250"},
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-dcgm-exporter-x1:9400/proxy/metrics", "x=1"},
+		{"/api/v1/namespaces/gpu-operator/pods/https:nvidia-dcgm-exporter-x1:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-dcgm-exporter-x1:9394/proxy/metrics", ""}, // port of the other exporter
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-dcgm-exporter-x1:9400/proxy/healthz", ""},
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-device-plugin-x1:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/gpu-operator/pods/http:hami-device-plugin-x:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/gpu-operator/services/http:nvidia-dcgm-exporter:9400/proxy/metrics", ""},
+		{"/api/v1/namespaces/gpu-operator/pods/nvidia-dcgm-exporter-x1/exec", ""},
+		{"/api/v1/namespaces/gpu-operator/pods/http:nvidia-dcgm-exporter-x1:9400/proxy/metrics/../../exec", ""},
+	} {
+		if g.allows(c.path, c.raw) {
+			t.Errorf("must deny %s?%s", c.path, c.raw)
+		}
+	}
+	if _, ok := ExporterPath(DCGM, "gpu-operator", "nvidia-device-plugin-1"); ok {
+		t.Fatal("ExporterPath must refuse a Pod not named like the exporter")
+	}
+	if _, ok := ExporterPath(Exporter{Scheme: "http", Port: "22", NamePart: "x"}, "ns", "x-1"); ok {
+		t.Fatal("ExporterPath must refuse unknown exporters")
+	}
+}

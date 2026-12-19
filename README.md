@@ -170,6 +170,14 @@ KubeVirt is detected automatically; a cluster without it says *KubeVirt not dete
 
 The VM views need `get`, `list` and `watch` on Nodes, Pods, `kubevirt.io` VirtualMachines and VirtualMachineInstances, `list` on `kubevirt.io` KubeVirts, and `list` on `metrics.k8s.io` nodes and Pods. Guest metrics additionally need the optional elevated read `get pods/proxy` in the KubeVirt namespace. [Read-only RBAC](docs/run-8/ok-fleet-vm-readonly-rbac.yaml) · [Design and metric semantics](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
 
+## GPUs (NVIDIA, HAMi)
+
+Run `:gpu-topology` to see the GPU hosts of every connected cluster: each host's advertised GPU resources (`nvidia.com/gpu`, MIG profiles, shared GPUs, HAMi shares, KubeVirt passthrough devices) with how much is allocated and to which Pods or VMs, and the physical GPUs identified by an NVIDIA DCGM exporter or HAMi with their measured utilization, VRAM, temperature and power. Run `:gpus` for the same items as a table; `v` switches, Enter opens details.
+
+Advertised resources, allocations, physical GPUs and utilization are shown separately: an allocation is never shown as utilization, and a resource count is never shown as a physical GPU. Without DCGM or HAMi, OK Fleet shows resources and allocations only. DCGM and HAMi metrics are read only from exporters in a trusted namespace — one named by an NVIDIA GPU Operator `ClusterPolicy`, or one you pass with `--gpu-metrics-namespace NS` — that are owned by a DaemonSet and declare the exporter port; look-alikes elsewhere are ignored.
+
+The GPU views need `get`, `list` and `watch` on Nodes and Pods, and `list` on `nvidia.com` ClusterPolicies; VM attribution uses the KubeVirt reads of the VM views. Exporter metrics additionally need the optional elevated read `get pods/proxy` in the exporter namespace. [Read-only RBAC](docs/run-9/ok-fleet-gpu-readonly-rbac.yaml) · [Design and capabilities](docs/run-9/00-GPU-VISIBILITY.md)
+
 ## Topology Demo
 
 Run `:demo` to explore OK Fleet's topology without a Kubernetes cluster. Six simulated scenarios cover a healthy two-cluster fleet, a blue-green switch, a rolling update, a node drain, a restricted cluster and an event timeline. The view is labelled **DEMO — Simulation** and never contacts a cluster.

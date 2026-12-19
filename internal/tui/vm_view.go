@@ -44,11 +44,53 @@ func (m *Model) clock() time.Time {
 	return time.Now()
 }
 
-func (m *Model) vmTitle() string {
-	if m.topo.table {
+func (m *Model) vmTitle() string { return m.extTitle() }
+
+// extTitle is the title of a VM or GPU view.
+func (m *Model) extTitle() string {
+	switch {
+	case m.topo.gpu && m.topo.table:
+		return "GPUs"
+	case m.topo.gpu:
+		return "GPU Topology"
+	case m.topo.table:
 		return "Virtual Machines"
 	}
 	return "VM Topology"
+}
+
+// tableKeys is the current table's row order as selection keys.
+func (m *Model) tableKeys() []groupKey {
+	var out []groupKey
+	if m.topo.gpu {
+		for _, r := range m.gpuRows() {
+			out = append(out, r.key)
+		}
+		return out
+	}
+	for _, r := range m.vmRows() {
+		out = append(out, vmKey(*r.cluster, r.vm))
+	}
+	return out
+}
+
+// selectedRow is the selection's index in the current table, or -1. VMs match
+// by cluster, namespace and name (they move between hosts); GPU items exactly.
+func (m *Model) selectedRow() int {
+	s := m.topo.sel
+	for i, k := range m.tableKeys() {
+		if m.topo.gpu && k == s || !m.topo.gpu && k.cluster == s.cluster && k.ns == s.ns && k.name == s.name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Model) tableColumnCount() int {
+	if m.topo.gpu {
+		return len(gpuColumns())
+	}
+	return len(vmColumns())
 }
 
 // ----- groups -----
@@ -654,8 +696,9 @@ func (m *Model) guestWhy(c topology.ClusterView, v topology.VM) string {
 
 // ----- keys -----
 
-// vmTableKey handles the :vms table; false means the key is not a table key.
-func (m *Model) vmTableKey(k string) bool {
+// tableKey2 handles the :vms and :gpus tables; false means the key is not a
+// table key.
+func (m *Model) tableKey2(k string) bool {
 	tp := m.topo
 	if tp.filtering {
 		switch k {
@@ -683,7 +726,7 @@ func (m *Model) vmTableKey(k string) bool {
 		case "up", "k":
 			tp.menuIndex = max(0, tp.menuIndex-1)
 		case "down", "j":
-			tp.menuIndex = min(len(vmColumns())-1, tp.menuIndex+1)
+			tp.menuIndex = min(m.tableColumnCount()-1, tp.menuIndex+1)
 		case "d":
 			tp.sortDesc = !tp.sortDesc
 		case "enter", "space":
@@ -691,17 +734,12 @@ func (m *Model) vmTableKey(k string) bool {
 		}
 		return true
 	}
-	rows := m.vmRows()
-	index := -1
-	for i, r := range rows {
-		if r.cluster.ID == tp.sel.cluster && r.vm.Namespace == tp.sel.ns && r.vm.Name == tp.sel.name {
-			index = i
-		}
-	}
+	keys := m.tableKeys()
+	index := m.selectedRow()
 	pick := func(i int) {
-		if len(rows) > 0 {
-			i = min(max(0, i), len(rows)-1)
-			tp.sel, tp.follow = vmKey(*rows[i].cluster, rows[i].vm), true
+		if len(keys) > 0 {
+			i = min(max(0, i), len(keys)-1)
+			tp.sel, tp.follow = keys[i], true
 		}
 	}
 	page := max(1, tp.height-4)
@@ -722,11 +760,11 @@ func (m *Model) vmTableKey(k string) bool {
 		pick(0)
 		m.scroll = 0
 	case "end":
-		pick(len(rows) - 1)
+		pick(len(keys) - 1)
 	case "left":
 		tp.colOffset = max(0, tp.colOffset-1)
 	case "right":
-		tp.colOffset = min(len(vmColumns())-2, tp.colOffset+1)
+		tp.colOffset = min(m.tableColumnCount()-2, tp.colOffset+1)
 	case "esc":
 		if tp.filter != "" {
 			tp.filter = ""

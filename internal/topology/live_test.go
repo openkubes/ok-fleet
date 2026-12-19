@@ -81,6 +81,10 @@ func (f *fakeClient) Scrape(ctx context.Context, ns, pod string, fn func([]byte)
 	return kube.Forbidden
 }
 
+func (f *fakeClient) ScrapeExporter(ctx context.Context, e kube.Exporter, ns, pod string, fn func([]byte) error) kube.State {
+	return kube.Forbidden
+}
+
 func (f *fakeClient) Watch(ctx context.Context, d resource.Definition, ns, rv string, ts int, fn func(string, json.RawMessage) error) (string, kube.State) {
 	if d.Plural != "pods" {
 		<-ctx.Done()

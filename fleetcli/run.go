@@ -19,6 +19,7 @@ import (
 	"github.com/openkubes/ok-fleet/internal/kube"
 	"github.com/openkubes/ok-fleet/internal/resource"
 	"github.com/openkubes/ok-fleet/internal/tui"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Run executes the fleet command using ordinary terminal streams and a caller
@@ -64,6 +65,14 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 		}
 		return err
 	})
+	var gpuNamespaces []string
+	flags.Func("gpu-metrics-namespace", "Namespace trusted for GPU exporters, repeatable", func(s string) error {
+		if len(gpuNamespaces) >= 8 || len(validation.IsDNS1123Label(s)) != 0 {
+			return errors.New("invalid GPU metrics namespace")
+		}
+		gpuNamespaces = append(gpuNamespaces, s)
+		return nil
+	})
 	nearLimit := flags.Int64("near-limit", 90, "Near-limit filter percentage")
 	warn := flags.Int64("utilization-warn", 70, "Utilization warning percentage")
 	critical := flags.Int64("utilization-critical", 90, "Utilization critical percentage")
@@ -85,6 +94,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 		fmt.Fprintln(output, "  --ascii                         Use ASCII for utilization bars and the signet")
 		fmt.Fprintln(output, "  --no-branding                   Hide the OpenKubes signet")
 		fmt.Fprintln(output, "  --log-tail LINES                Initial Pod log tail length (default 100)")
+		fmt.Fprintln(output, "  --gpu-metrics-namespace NS      Trust GPU exporters (DCGM, HAMi monitor) in NS (repeatable)")
 		return nil
 	}
 	if err != nil || *logTail < 1 || *logTail > kube.MaxLogTail || *nearLimit < 1 || *nearLimit > 10000 ||
@@ -109,6 +119,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	}
 	model := tui.New(ctx, app.NewWithConfig(paths, store, *configPath != "", preferShell), headerBrand(productName))
 	model.SetNearLimit(*nearLimit)
+	model.SetGPUMetricsNamespaces(gpuNamespaces)
 	model.SetLogTail(*logTail)
 	model.SetUtilizationThresholds(*warn, *critical)
 	model.SetASCII(*ascii || asciiLocale())

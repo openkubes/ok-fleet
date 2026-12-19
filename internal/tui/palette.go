@@ -27,6 +27,8 @@ func (m *Model) commands() []command {
 		{key: "topology", aliases: []string{"topology-live"}, name: "Live Topology (connected clusters, read-only)", run: m.launchLiveTopology},
 		{key: "vms", aliases: []string{"vm"}, name: "Virtual Machines (KubeVirt, connected clusters, read-only)", run: func() tea.Cmd { return m.launchVMs(true) }},
 		{key: "vm-topology", name: "VM Topology (KubeVirt hosts and VMs, read-only)", run: func() tea.Cmd { return m.launchVMs(false) }},
+		{key: "gpus", aliases: []string{"gpu"}, name: "GPUs (NVIDIA, HAMi; connected clusters, read-only)", run: func() tea.Cmd { return m.launchGPUs(true) }},
+		{key: "gpu-topology", name: "GPU Topology (hosts, GPUs and their workloads, read-only)", run: func() tea.Cmd { return m.launchGPUs(false) }},
 		{key: "demo", aliases: []string{"topology-demo"}, name: "Topology Demo (simulation, no cluster needed)", run: m.enterTopology},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0

@@ -133,8 +133,8 @@ func (m *Model) title(width int) string {
 		if m.topo != nil && m.topo.isLive {
 			title = "Live Topology"
 		}
-		if m.topo != nil && m.topo.vm {
-			title = m.vmTitle()
+		if m.topo != nil && m.topo.extended() {
+			title = m.extTitle()
 		}
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
@@ -284,6 +284,7 @@ func (m *Model) panelLines() []string {
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
 			":topology  Live Topology of connected clusters    :demo  Topology Demo (simulation)",
 			":vms  Virtual Machines (KubeVirt)    :vm-topology  VM Topology    v  Table/Topology",
+			":gpus  GPUs (NVIDIA, HAMi)    :gpu-topology  GPU Topology",
 			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {

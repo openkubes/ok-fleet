@@ -35,6 +35,11 @@ type nodeRec struct {
 	ready, cordoned bool
 	allocCPU        string // status.allocatable.cpu, verbatim quantity
 	allocMem        string // status.allocatable.memory, verbatim quantity
+	// GPU facts (GPU topology): extended-resource capacity and allocatable,
+	// NVIDIA node labels (GPU feature discovery) and the HAMi device register.
+	extCap, extAlloc map[string]int64
+	nvidia           map[string]string
+	hamiRegister     string
 }
 
 // nodeSample is one node's observed usage from the metrics.k8s.io API.
@@ -46,7 +51,11 @@ type podRec struct {
 	uid, name, namespace       string
 	node, ownerKind, ownerName string
 	revision, reason           string
-	ownerUID, kubevirt         string // owner UID; value of the kubevirt.io label
+	ownerUID, kubevirt         string           // owner UID; value of the kubevirt.io label
+	gpu                        map[string]int64 // extended-resource requests (GPU topology)
+	ports                      []int32          // declared container ports
+	app                        string           // app / app.kubernetes.io/name / component labels
+	hamiAlloc                  string           // HAMi vGPU allocation annotation
 	phase                      Phase
 	ready, terminating         bool
 }
@@ -172,10 +181,8 @@ func decodeNode(raw []byte) (nodeRec, bool) {
 				Type   string `json:"type"`
 				Status string `json:"status"`
 			} `json:"conditions"`
-			Allocatable struct {
-				CPU    string `json:"cpu"`
-				Memory string `json:"memory"`
-			} `json:"allocatable"`
+			Capacity    map[string]string `json:"capacity"`
+			Allocatable map[string]string `json:"allocatable"`
 		} `json:"status"`
 	}
 	if json.Unmarshal(raw, &n) != nil || n.Metadata.Name == "" {
@@ -183,7 +190,17 @@ func decodeNode(raw []byte) (nodeRec, bool) {
 	}
 	rec := nodeRec{
 		name: n.Metadata.Name, cordoned: n.Spec.Unschedulable,
-		allocCPU: n.Status.Allocatable.CPU, allocMem: n.Status.Allocatable.Memory,
+		allocCPU: n.Status.Allocatable["cpu"], allocMem: n.Status.Allocatable["memory"],
+		extCap: extended(n.Status.Capacity), extAlloc: extended(n.Status.Allocatable),
+		hamiRegister: n.Metadata.Annotations["hami.io/node-nvidia-register"],
+	}
+	for k, v := range n.Metadata.Labels {
+		if strings.HasPrefix(k, "nvidia.com/") {
+			if rec.nvidia == nil {
+				rec.nvidia = map[string]string{}
+			}
+			rec.nvidia[k] = v
+		}
 	}
 	for label := range n.Metadata.Labels {
 		if role, ok := strings.CutPrefix(label, "node-role.kubernetes.io/"); ok && role != "" {
@@ -203,7 +220,9 @@ func decodePod(raw []byte) (podRec, bool) {
 	var p struct {
 		Metadata metaJSON `json:"metadata"`
 		Spec     struct {
-			NodeName string `json:"nodeName"`
+			NodeName       string          `json:"nodeName"`
+			Containers     []containerJSON `json:"containers"`
+			InitContainers []containerJSON `json:"initContainers"`
 		} `json:"spec"`
 		Status struct {
 			Phase      string `json:"phase"`
@@ -240,6 +259,14 @@ func decodePod(raw []byte) (podRec, bool) {
 		rec.ownerUID = p.Metadata.OwnerReferences[0].UID
 	}
 	rec.kubevirt = p.Metadata.Labels["kubevirt.io"]
+	rec.app = strings.Join([]string{p.Metadata.Labels["app"], p.Metadata.Labels["app.kubernetes.io/name"], p.Metadata.Labels["app.kubernetes.io/component"]}, "|")
+	rec.hamiAlloc = p.Metadata.Annotations["hami.io/vgpu-devices-allocated"]
+	rec.gpu = podExtended(p.Spec.Containers, p.Spec.InitContainers)
+	for _, c := range p.Spec.Containers {
+		for _, port := range c.Ports {
+			rec.ports = append(rec.ports, port.ContainerPort)
+		}
+	}
 	switch p.Status.Phase {
 	case "Running":
 		rec.phase = PhaseRunning
@@ -272,6 +299,74 @@ func decodePod(raw []byte) (podRec, bool) {
 		}
 	}
 	return rec, true
+}
+
+type containerJSON struct {
+	Resources struct {
+		Requests map[string]string `json:"requests"`
+		Limits   map[string]string `json:"limits"`
+	} `json:"resources"`
+	Ports []struct {
+		ContainerPort int32 `json:"containerPort"`
+	} `json:"ports"`
+}
+
+// extended keeps the integer extended resources (vendor/name) of a resource
+// list, except KubeVirt's own device counters.
+func extended(list map[string]string) map[string]int64 {
+	var out map[string]int64
+	for k, v := range list {
+		if !strings.Contains(k, "/") || strings.HasPrefix(k, "devices.kubevirt.io/") || strings.HasPrefix(k, "hugepages-") {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]int64{}
+		}
+		out[k] = n
+	}
+	return out
+}
+
+// podExtended is the Pod's effective extended-resource request: the sum over
+// containers, or the largest init container when that is higher (Kubernetes'
+// effective request rule). Extended resources have requests equal to limits.
+func podExtended(containers, inits []containerJSON) map[string]int64 {
+	of := func(c containerJSON) map[string]int64 {
+		r := extended(c.Resources.Limits)
+		for k, v := range extended(c.Resources.Requests) {
+			if _, ok := r[k]; !ok {
+				if r == nil {
+					r = map[string]int64{}
+				}
+				r[k] = v
+			}
+		}
+		return r
+	}
+	var out map[string]int64
+	for _, c := range containers {
+		for k, v := range of(c) {
+			if out == nil {
+				out = map[string]int64{}
+			}
+			out[k] += v
+		}
+	}
+	for _, c := range inits {
+		for k, v := range of(c) {
+			if v > out[k] {
+				if out == nil {
+					out = map[string]int64{}
+				}
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 func decodeDeployment(raw []byte) (deploymentRec, bool) {

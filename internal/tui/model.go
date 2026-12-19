@@ -62,6 +62,7 @@ type Model struct {
 	resourceSeq       uint64
 	resourceCancel    context.CancelFunc
 	nearLimit         int64
+	gpuTrusted        []string // namespaces explicitly trusted for GPU exporters
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool

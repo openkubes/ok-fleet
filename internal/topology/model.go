@@ -125,6 +125,15 @@ type ClusterView struct {
 	Guest        FeedState // virt-handler VM metrics (optional pods/proxy read)
 	GuestNote    string
 	Launcher     FeedState // virt-launcher Pod usage (metrics.k8s.io)
+
+	// GPU visibility (GPU topology only).
+	GPUObserved bool
+	GPUHosts    []GPUHost
+	DCGM        FeedState // physical GPU metrics (trusted DCGM exporters)
+	DCGMNote    string
+	HAMi        FeedState // virtual GPU metrics (trusted HAMi monitors)
+	HAMiNote    string
+	GPUTrusted  []string // namespaces trusted for GPU exporters
 }
 
 // VM is one KubeVirt virtual machine: a VirtualMachine joined by UID with its
