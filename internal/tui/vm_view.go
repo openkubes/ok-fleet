@@ -251,7 +251,7 @@ func (m *Model) vmCluster(c topology.ClusterView, t topoTheme, width int) []stri
 		lines = append(lines, t.style("muted").Render(fit(safe(c.GuestNote), width)))
 	}
 	hosts := hostOrder(c)
-	perRow := max(1, (width+liveGap)/(liveMinCard+liveGap))
+	perRow := max(1, (width+liveGap)/(vmMinCard+liveGap))
 	cardWidth, _ := fitColumns(width, min(perRow, max(1, len(hosts))), 0)
 	L := cardLayout(cardWidth)
 	nodes := map[string]topology.Node{}
@@ -742,4 +742,7 @@ func (m *Model) selectVMByName(groups []podGroup) bool {
 	return false
 }
 
-const vmNameCol = 2
+const (
+	vmNameCol = 2
+	vmMinCard = 48 // room for VM names of up to 30 columns beside CPU and MEM
+)

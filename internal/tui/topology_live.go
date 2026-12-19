@@ -408,7 +408,11 @@ func (m *Model) renderLiveGrouped() []string {
 	// As many cluster columns as fit at the minimum card width; joinColumns
 	// wraps the rest onto further rows.
 	n := len(snap.Clusters)
-	perRow := min(n, max(1, (width+liveGap)/(liveMinCard+liveGap)))
+	minCard := liveMinCard
+	if m.topo.vm {
+		minCard = vmMinCard
+	}
+	perRow := min(n, max(1, (width+liveGap)/(minCard+liveGap)))
 	clusterWidth, _ := fitColumns(width, perRow, 0)
 	blocks := make([]string, 0, n)
 	for _, c := range snap.Clusters {

@@ -95,7 +95,7 @@ func TestVMTopologyLayoutIsResponsiveForAnyNumberOfClusters(t *testing.T) {
 		}
 		for _, width := range []int{40, 60, 100, 140, 200, 300} {
 			m, _ := vmModel(t, false, snap)
-			perRow := min(n, max(1, (width+liveGap)/(liveMinCard+liveGap)))
+			perRow := min(n, max(1, (width+liveGap)/(vmMinCard+liveGap)))
 			var order []string
 			for _, line := range m.topologyLines(width, 5000) {
 				p := ansi.Strip(line)
@@ -327,5 +327,17 @@ func TestVMCommandsAndTitles(t *testing.T) {
 	m.Update(key(':'))
 	if l := ansi.Strip(strings.Join(m.paletteLines(), "\n")); !strings.Contains(l, ":vm-topology  VM Topology") || !strings.Contains(l, ":vms") {
 		t.Fatalf("palette must list the VM commands with full keys\n%s", l)
+	}
+}
+
+// VM names up to 30 columns are shown in full on the host cards.
+func TestVMCardsShowFullNames(t *testing.T) {
+	c := kvCluster("kv")
+	c.VMs[0].Name = "ok-ai-workers-qb4gh-4hr4g-abcd" // 30 columns
+	for _, width := range []int{50, 120, 172, 300} {
+		m, _ := vmModel(t, false, topology.Snapshot{Clusters: []topology.ClusterView{c}})
+		if f := plain(m, width, 200); !strings.Contains(f, "ok-ai-workers-qb4gh-4hr4g-abcd") {
+			t.Fatalf("width %d: name truncated\n%s", width, f)
+		}
 	}
 }
