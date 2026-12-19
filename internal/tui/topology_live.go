@@ -341,29 +341,22 @@ func (m *Model) renderLiveGrouped() []string {
 		len(snap.Clusters), snap.Observed.Format("15:04:05")))
 	out := []string{fit(tag+info, width), ""}
 
-	clusterWidth, sideBySide := fitColumns(width, len(snap.Clusters), liveMinCard)
-	if !sideBySide {
-		clusterWidth = width
-	}
-	blocks := make([]string, 0, len(snap.Clusters))
+	// As many cluster columns as fit at the minimum card width; joinColumns
+	// wraps the rest onto further rows.
+	n := len(snap.Clusters)
+	perRow := min(n, max(1, (width+liveGap)/(liveMinCard+liveGap)))
+	clusterWidth, _ := fitColumns(width, perRow, 0)
+	blocks := make([]string, 0, n)
 	for _, c := range snap.Clusters {
 		blocks = append(blocks, strings.Join(m.liveCluster(c, t, clusterWidth), "\n"))
 	}
-	if sideBySide {
-		out = append(out, joinColumns(blocks, width, liveGap)...)
-	} else {
-		for i, b := range blocks {
-			if i > 0 {
-				out = append(out, "")
-			}
-			out = append(out, strings.Split(b, "\n")...)
-		}
-	}
-	return append(out, "", m.topoLegend(t))
+	out = append(out, joinColumns(blocks, width, liveGap)...)
+	return append(out, "", fit(m.topoLegend(t), width))
 }
 
 func (m *Model) liveCluster(c topology.ClusterView, t topoTheme, width int) []string {
 	header := fit(t.style("accent").Render(safe(clusterDisplayName(c)))+"  "+m.watchBadge(c, t), width)
+	header += strings.Repeat(" ", max(0, width-ansi.StringWidth(header))) // block is exactly one column wide
 	if len(c.Nodes) == 0 {
 		return []string{header, m.statusCard(c, t, cardLayout(width))}
 	}

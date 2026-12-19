@@ -3,9 +3,11 @@ package tui
 import (
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -309,5 +311,68 @@ func TestLiveFooterOmitsFixtureControls(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if f := m.footer(); !strings.Contains(f, "Enter Connect") {
 		t.Fatalf("focused fleet footer = %q", f)
+	}
+}
+
+func simulatedClusters(n int) topology.Snapshot {
+	var s topology.Snapshot
+	for i := range n {
+		name := fmt.Sprintf("c%02d", i+1)
+		s.Clusters = append(s.Clusters, topology.ClusterView{
+			ID: fleet.ID{Source: name, Context: name}, Name: name, Watch: topology.WatchLive,
+			Nodes: []topology.Node{{Name: name + "-node-1", Ready: true, Pods: []topology.Pod{
+				{UID: name, Name: "web-1", Namespace: "demo", OwnerKind: "DaemonSet", OwnerName: "web", Phase: topology.PhaseRunning, Ready: true},
+			}}},
+		})
+	}
+	return s
+}
+
+// Live topology lays out any number of clusters: as many columns as fit at the
+// minimum card width, wrapping the rest onto further rows, in fleet order and
+// never wider than the available body.
+func TestLiveTopologyWrapsAnyNumberOfClusters(t *testing.T) {
+	header := regexp.MustCompile(`c(\d\d)  live`)
+	for _, n := range []int{1, 2, 3, 4, 10} {
+		for _, width := range []int{40, 60, 100, 140, 200, 300} {
+			t.Run(fmt.Sprintf("%d clusters at %d columns", n, width), func(t *testing.T) {
+				m := &Model{width: width, height: 50, dark: true}
+				m.enterLiveTopology(topology.NewFixtureSource(topology.Scenario{Name: "n", Frames: []topology.Snapshot{simulatedClusters(n)}}))
+				m.syncLive()
+				perRow := min(n, max(1, (width+liveGap)/(liveMinCard+liveGap)))
+
+				var order []string
+				rows := 0
+				for _, line := range m.topologyLines(width, 1000) {
+					plain := ansi.Strip(line)
+					if w := ansi.StringWidth(plain); w > width {
+						t.Fatalf("line is %d wide, body is %d: %q", w, width, plain)
+					}
+					found := header.FindAllStringSubmatch(plain, -1)
+					if len(found) == 0 {
+						continue
+					}
+					want := perRow
+					if rows == (n-1)/perRow { // last row holds the remainder
+						want = n - rows*perRow
+					}
+					if len(found) != want {
+						t.Fatalf("row %d has %d clusters, want %d: %q", rows+1, len(found), want, plain)
+					}
+					for _, f := range found {
+						order = append(order, f[1])
+					}
+					rows++
+				}
+				if len(order) != n {
+					t.Fatalf("rendered %d cluster headers, want %d", len(order), n)
+				}
+				for i, id := range order {
+					if id != fmt.Sprintf("%02d", i+1) {
+						t.Fatalf("clusters out of fleet order: %v", order)
+					}
+				}
+			})
+		}
 	}
 }
