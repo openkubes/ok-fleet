@@ -352,8 +352,8 @@ func (m *Model) diagDetailKey(k string) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		report.Findings = []diagnose.Finding{f}
-		a.bundle, a.names = ai.Build(report, nil, m.aiShare)
+		// Only this finding and the coverage of its own cluster.
+		a.bundle, a.names = ai.Build(report, []string{f.ID}, m.aiShare)
 		a.stage, a.key, a.answer, a.err, a.unknown = aiPreview, m.topo.sel, "", "", nil
 		m.scroll = 0
 		return nil

@@ -621,6 +621,12 @@ func (m *Model) topologyFooter() string {
 	switch {
 	case m.sidebarFocused():
 		return "↑ ↓ Cluster   Enter Connect   r Retry   Tab Topology   f Fullscreen   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.diag && m.topo.drill && m.topo.ai.stage == aiPreview:
+		return "Enter Send to AI   Esc Cancel   ↑ ↓ PgUp PgDn Scroll   q Quit"
+	case m.topo != nil && m.topo.diag && m.topo.drill:
+		return "1–9 Copy command   a AI explain (preview first)   ↑ ↓ Scroll   Esc Findings   Tab Fleet   q Quit"
+	case m.topo != nil && m.topo.diag:
+		return "↑ ↓ Finding   PgUp PgDn Home End   Enter Evidence   / Filter   s Sort   ← → Columns   Tab Fleet   Esc Overview   q Quit"
 	case m.topo != nil && m.topo.drill && m.topo.extended() && !m.topo.diag:
 		return "↑ ↓ Scroll   PgUp PgDn Page   Home End   Esc Back   Tab Fleet   q Quit"
 	case m.topo != nil && m.topo.drill:
@@ -629,12 +635,6 @@ func (m *Model) topologyFooter() string {
 		return "Type to filter   Enter Keep   Esc Clear"
 	case m.topo != nil && m.topo.vm && m.topo.table:
 		return "↑ ↓ VM   PgUp PgDn Home End   Enter Details   / Filter   s Sort   ← → Columns   v Topology   Tab Fleet   Esc Overview   q Quit"
-	case m.topo != nil && m.topo.diag && m.topo.drill && m.topo.ai.stage == aiPreview:
-		return "Enter Send to AI   Esc Cancel   ↑ ↓ PgUp PgDn Scroll   q Quit"
-	case m.topo != nil && m.topo.diag && m.topo.drill:
-		return "1–9 Copy command   a AI explain (preview first)   ↑ ↓ Scroll   Esc Findings   Tab Fleet   q Quit"
-	case m.topo != nil && m.topo.diag:
-		return "↑ ↓ Finding   PgUp PgDn Home End   Enter Evidence   / Filter   s Sort   ← → Columns   Tab Fleet   Esc Overview   q Quit"
 	case m.topo != nil && m.topo.gpu && m.topo.table:
 		return "↑ ↓ Item   PgUp PgDn Home End   Enter Details   / Filter   s Sort   ← → Columns   v Topology   Tab Fleet   Esc Overview   q Quit"
 	case m.topo != nil && m.topo.gpu:

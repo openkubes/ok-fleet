@@ -211,3 +211,27 @@ func TestLateAnswersAfterReopeningAreIgnoredAndVanishedPreviewsDoNotSend(t *test
 		t.Fatal("Enter must not send a preview that is no longer shown")
 	}
 }
+
+func TestPayloadCarriesOnlyTheFindingsClusterCoverageAndTheDiagnosticsFooter(t *testing.T) {
+	p := &fakeAI{}
+	m := diagModel(t, p)
+	m.screen = topologyScreen
+	if !strings.Contains(m.topologyFooter(), "Enter Evidence") {
+		t.Fatalf("table footer: %q", m.topologyFooter())
+	}
+	for m.topo.sel.name == "" || !strings.HasPrefix(m.topo.sel.name, "vm-not-running|") {
+		m.topologyKey("down")
+	}
+	m.topologyKey("enter")
+	if f := m.topologyFooter(); !strings.Contains(f, "1–9 Copy command") || strings.Contains(f, "Esc Topology") {
+		t.Fatalf("details footer: %q", f)
+	}
+	m.topologyKey("a")
+	if !strings.Contains(m.topologyFooter(), "Enter Send to AI") {
+		t.Fatal("preview footer")
+	}
+	b := m.topo.ai.bundle
+	if len(b.Findings) != 1 || b.Findings[0].Rule != "vm-not-running" || len(b.Coverage) != 0 {
+		t.Fatalf("the infra finding must not carry the tenant cluster's coverage gap: %+v", b)
+	}
+}
