@@ -1,16 +1,19 @@
 # Qualified ok2 application baseline — SHA-256 of the reproducible release
 # binaries, built from app baseline commit
-# 78e71446061e79388deb88e9e6aadcaa23e41530 (branch run-6/app-ok2-baseline)
+# 77f067aa5038e10f98cae4c89ec156f823bd40cb (branch run-7/app-ok2-baseline)
 # with the pinned go1.27.5 toolchain and the reproducible flags. build.sh fails
 # closed unless the bytes it produces match these exactly, so a wrong app_sha, a
 # dirty tree, or any drift is caught at build time rather than shipped.
 #
-# This SUPERSEDES the frozen Run 5 baseline (app 0da273f): the CLI command was
-# renamed okf -> ok2, which changes user-facing strings and the config path that
-# are compiled into the binary, so the bytes legitimately differ. The retired
-# Run 5 digests are preserved for audit in docs/release/CLI-NAMING.md; they are
-# NOT silently reused here.
-8973dbc9eb5122e806cb1dcb95f55c74cfd9523b9404d67805112bd9950da75c  darwin-arm64
-d27218e0807f60c901dbcea22de79f49af638183ea1adb1f732e0cf5b7269834  darwin-amd64
-55a6cacb681ae1c3030e5fa20254819938e6b09f5b25b317c0fd7d560a6c78fd  linux-arm64
-0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65  linux-amd64
+# The baseline is the accepted Run 7 application commit 50697507 with only the
+# release-tooling overlay paths removed (application source unchanged), exactly
+# like the Run 6 pure application baseline. It SUPERSEDES the Run 6 baseline
+# (app 78e71446): Run 7 adds Live Topology, the Topology Demo and the fleet
+# sidebar connection indicators, so the bytes legitimately differ. Reproduced
+# byte-identically on macOS (darwin/arm64 host) and in the pinned linux/arm64
+# golang container. The retired Run 6 (and Run 5) digests are preserved for audit
+# in docs/release/RUN-7-RELEASE-READINESS.md; they are NOT silently reused here.
+6749146659ad5e1f9618f5136363758ed64a40df7b2427269faacd6297342b43  darwin-arm64
+2cad9a26eb267416efe816fe77d9ce97af90b97f44f6450fc3c9e8dc7421d0a4  darwin-amd64
+a61190aadcb597baeb16261a0ec3e5c670a23feeb21e7fec14142542699dd4d2  linux-arm64
+f51df11ab91a07c2bf875ab5cda6249a6e1a4355ea6568fe25291119c734a047  linux-amd64

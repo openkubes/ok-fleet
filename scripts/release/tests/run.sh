@@ -102,14 +102,27 @@ grep -q '^name: "ok-fleet"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm package
 grep -q 'dst: "/usr/bin/ok2"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm installs /usr/bin/ok2" || bad "nfpm bin path"
 grep -q 'bin.install "ok2"' "$ROOT/packaging/homebrew/ok-fleet.rb" && ok "formula installs ok2" || bad "formula bin"
 [ ! -e "$ROOT/packaging/homebrew/okf.rb" ] && ok "legacy okf.rb removed" || bad "legacy okf.rb present"
-# the active baseline is the qualified ok2 app baseline, NOT the retired Run 5 bytes
-grep -q 'REL_COMMIT_EXPECTED="78e71446061e79388deb88e9e6aadcaa23e41530"' "$REL/lib.sh" \
+# the active baseline is the qualified Run 7 ok2 app baseline, NOT retired bytes
+grep -q 'REL_COMMIT_EXPECTED="77f067aa5038e10f98cae4c89ec156f823bd40cb"' "$REL/lib.sh" \
   && ok "lib pins ok2 app baseline" || bad "lib baseline pin"
+grep -q 'OK2_APP_BASELINE: "77f067aa5038e10f98cae4c89ec156f823bd40cb"' "$ROOT/.github/workflows/release.yml" \
+  && ok "workflow pins the same app baseline" || bad "workflow baseline pin"
 A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
-[ "$A" = "0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65" ] \
+[ "$A" = "f51df11ab91a07c2bf875ab5cda6249a6e1a4355ea6568fe25291119c734a047" ] \
   && ok "active baseline = qualified ok2 digest" || bad "active baseline digest"
+[ "$A" != "0885389f586cfb16caa9ac9261d5e6724644ee51c0d1a392bc93bc120e2a0a65" ] \
+  && ok "retired Run 6 digest is NOT the active baseline" || bad "Run6 digest still active"
 [ "$A" != "6cbde55ead10550de65c1f18688fbbfe3c583cc3c33e5020ff4dc1938e5485ae" ] \
   && ok "retired Run 5 digest is NOT the active baseline" || bad "Run5 digest still active"
+# package versions must be valid for dpkg (start with a digit) and the RPM
+# install check must look for the kernel architecture names nfpm produces
+grep -qE -- '--version "[0-9][^"]*\$\{OK2_APP_BASELINE' "$ROOT/.github/workflows/release.yml" \
+  && ok "workflow package version starts with a digit" || bad "workflow package version invalid for dpkg"
+grep -q 'arm64) rpm_arch=aarch64' "$REL/install-qualify.sh" && grep -q 'amd64) rpm_arch=x86_64' "$REL/install-qualify.sh" \
+  && ok "install-qualify maps RPM architectures" || bad "install-qualify RPM arch mapping"
+# the orchestrator's evidence dir must not dirty the tree before build.sh's gate
+grep -q '^rel_git_exclude out$' "$REL/qualify.sh" \
+  && ok "qualify excludes its evidence dir from buildvcs" || bad "qualify evidence dir dirties the tree"
 # NEGATIVE: no stale okf command/path tokens in the shipped functional tooling
 expect_fail "no /usr/bin/okf path"       grep -rIn --exclude-dir=tests "/usr/bin/okf" "$ROOT/packaging" "$REL"
 expect_fail "no okf bin.install"         grep -rIn 'install "okf"' "$ROOT/packaging"

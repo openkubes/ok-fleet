@@ -20,7 +20,7 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
    `run-6/release-hardening` PR first, then the `run-6/cli-rename-ok2` PR (it is
    stacked on hardening and carries the `ok2` rename + the updated `release.yml`).
    The qualified `ok2` application baseline is the separate pinned branch
-   `run-6/app-ok2-baseline` (commit `78e71446061e79388deb88e9e6aadcaa23e41530`) —
+   `run-7/app-ok2-baseline` (commit `77f067aa5038e10f98cae4c89ec156f823bd40cb` = accepted Run 7 app `5069750` without release tooling; supersedes Run 6 `78e7144`) —
    it needs no merge; the workflow checks it out by SHA. Nothing publishes on merge.
 
 3. **cosign / Sigstore** — nothing to set up. Signing is keyless via GitHub OIDC
@@ -44,8 +44,8 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 
 **Phase 1 — now (Apple pending): Linux/WSL2 + ad-hoc macOS.**
 1. **Build/qualify (safe default):** dispatch `ok2 release (gated)` with
-   `app_sha=78e71446061e79388deb88e9e6aadcaa23e41530` (qualified ok2 app
-   baseline, branch `run-6/app-ok2-baseline`),
+   `app_sha=77f067aa5038e10f98cae4c89ec156f823bd40cb` (qualified ok2 app
+   baseline, branch `run-7/app-ok2-baseline`),
    `tooling_sha=<merged cli-rename-ok2 commit on main>`, `apple_signed=false`,
    `authorize_signing=false`. CI builds all targets (fail-closed byte-identity to
    the qualified ok2 baseline), runs the **live vuln scan**, builds **nfpm DEB/RPM**

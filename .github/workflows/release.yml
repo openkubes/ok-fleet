@@ -1,4 +1,4 @@
-# Gated Run 6 release workflow. PREPARED, NOT ARMED.
+# Gated release workflow (Run 6 engineering; Run 7 app baseline). PREPARED, NOT ARMED.
 #
 #   * manual dispatch only; `release` environment (restricted to main).
 #   * TWO explicit, fail-closed revisions:
@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 env:
-  OK2_APP_BASELINE: "78e71446061e79388deb88e9e6aadcaa23e41530"
+  OK2_APP_BASELINE: "77f067aa5038e10f98cae4c89ec156f823bd40cb"
   OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
   OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 
@@ -105,11 +105,11 @@ jobs:
         working-directory: app
         run: |
           python3 scripts/release/package.py --binaries out/release/bin \
-            --output out/release/archives --version "run6-${OK2_APP_BASELINE:0:7}" \
+            --output out/release/archives --version "0.0.0-run7.${OK2_APP_BASELINE:0:7}" \
             --commit "${OK2_APP_BASELINE}" --epoch "$(git show -s --format=%ct HEAD)" \
             --docs LICENSE NOTICE THIRD-PARTY-NOTICES.md
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
-          sh scripts/release/packages.sh out/release/bin out/release/packages "run6-${OK2_APP_BASELINE:0:7}"
+          sh scripts/release/packages.sh out/release/bin out/release/packages "0.0.0-run7.${OK2_APP_BASELINE:0:7}"
       - name: Provenance (records app_sha AND tooling_sha)
         working-directory: app
         run: |
