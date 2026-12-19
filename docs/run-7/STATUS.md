@@ -7,6 +7,7 @@
   commit. Release application baseline `77f067aa` (`run-7/app-ok2-baseline`).
 - Gate B closed: temporary RBAC and credentials removed, tokens rejected,
   workloads unchanged. Result and limitations: `06-GATE-B-RESULT.md`.
+- **First public release: v1.0.0** (v1.1.0 = Run 8, multi-Pod live logs).
 - Release notes: `07-RELEASE-NOTES.md`. Release engineering:
   `../release/RUN-7-RELEASE-READINESS.md`.
 - No merge, signing, publication or visibility change without owner authorization.

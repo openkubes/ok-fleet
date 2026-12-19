@@ -1,10 +1,19 @@
-# OK Fleet — Run 7 release notes
+# OK Fleet v1.0.0 — release notes
 
 **One Terminal. Any Cluster. See your fleet in motion.**
 
+The first public release of OK Fleet. Product: OK Fleet · CLI: `ok2` · License: Apache-2.0.
+
 Application baseline: `77f067aa` (accepted Run 7 application `50697507`, release
-tooling removed). CLI: `ok2`. Standalone and agentless — a single binary, no
-cluster-side component.
+tooling removed). Standalone and agentless — a single binary, no cluster-side
+component.
+
+## Artifacts
+
+`ok2-v1.0.0-{darwin,linux}-{arm64,amd64}.tar.gz`, `ok-fleet_1.0.0_{amd64,arm64}.deb`,
+`ok-fleet-1.0.0-1.{x86_64,aarch64}.rpm`, CycloneDX SBOMs, `SHA256SUMS` with a keyless
+cosign signature, and the Homebrew formula `ok-fleet` (version `1.0.0`). Install
+commands: README → Install.
 
 ## New
 
@@ -50,3 +59,9 @@ Pod logs and Pod metrics need `get pods/log` and `get, list metrics.k8s.io/pods`
   exercised live.
 - API-server audit records were not available for the live acceptance.
 - Windows is not supported natively; WSL2 uses the Linux artifacts (not exercised).
+- `ok2 --help` shows the short tagline "One Terminal. Any Cluster."; the binary
+  is frozen and carries no embedded version string.
+
+## Next
+
+v1.1.0 (Run 8): Stern-inspired multi-Pod live logs.

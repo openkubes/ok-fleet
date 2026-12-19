@@ -66,7 +66,8 @@ repositories. Apple is **pending** — Phase 1 below runs without it.
 
 **Publish — only on your word.** Upload archives, DEB/RPM, `SHA256SUMS`,
 `SHA256SUMS.sigstore.json`, SBOMs to a GitHub Release; generate and push the
-formula: `scripts/release/formula.sh <release-dir> <tag>`.
+formula: `scripts/release/formula.sh <release-dir> v1.0.0`. The release tag is
+`v1.0.0` (`OK2_RELEASE_TAG` in `release.yml`); artifacts are already named for it.
 
 ## C. Automatic (no action)
 
