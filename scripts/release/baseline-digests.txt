@@ -1,21 +1,19 @@
 # Qualified ok2 application baseline — SHA-256 of the reproducible release
 # binaries, built from app baseline commit
-# 8c7b300816a9f6f864a855f404ace99e31939e85 (branch run-8/app-ok2-baseline)
+# ddef0c14c41fad519da58652c9e970a7da38b04a (branch run-10/app-ok2-baseline)
 # with the pinned go1.27.5 toolchain and the reproducible flags. build.sh fails
 # closed unless the bytes it produces match these exactly, so a wrong app_sha, a
 # dirty tree, or any drift is caught at build time rather than shipped.
 #
-# The baseline is the accepted Run 8 application commit d0620a0 (e331bef plus the
-# "OpenKubes OK Fleet" header branding) with only the
-# release-tooling overlay paths removed (application source unchanged), exactly
-# like the v1.0.0 baseline 77f067aa. It SUPERSEDES the v1.0.0 baseline and the
-# pre-branding v1.0.1 candidate 2c9464e: v1.0.1
-# adds KubeVirt VM visibility (:vms, :vm-topology), so the bytes legitimately
-# differ. Reproduced byte-identically on macOS (darwin/arm64 host) and in the
-# pinned linux/arm64 golang container. The v1.0.0 digests are preserved for audit
-# in docs/release/RUN-7-RELEASE-READINESS.md and RUN-8-RELEASE-READINESS.md;
+# The baseline is the accepted and frozen Run 10 application commit 7a25d04
+# (KubeVirt VMs, GPU and HAMi visibility, :diagnose with optional AI, operator
+# shell) with only the release-tooling overlay paths removed (application source
+# unchanged), exactly like 77f067aa (v1.0.0) and 8c7b300 (v1.0.1). It SUPERSEDES
+# both: the bytes legitimately differ. Reproduced byte-identically on macOS
+# (darwin/arm64 host) and in the pinned linux/arm64 golang container. Earlier
+# digests are preserved for audit in docs/release/RUN-*-RELEASE-READINESS.md;
 # they are NOT silently reused here.
-4bac90a7218bd9a1c639c8ed74317b8a7a374404c309e2f317bd3d040010e67a  darwin-arm64
-7376effe7088a680edc3639ba805d5c4c5f6d085946b5ed63d007b6787a5fb44  darwin-amd64
-e65bc680bdca4b4c85198787f28bf986cad3895fcd10f2a0d29164a50c07184c  linux-arm64
-47e110af8344b84bbccf6552890397e8c7aafdd545843d7c2ecf2fa575f74e74  linux-amd64
+eaac620c165ef3aac6674c0af34180c53ef2e7d7ebd188220ae411e2b82cac00  darwin-arm64
+cf360d2f15af3f3f592fb0f2c22a27613e97062df68dbc3771c45d7dc1b8f2da  darwin-amd64
+44e5bbb3746bc04b36139d3bff47175e4e1a0d1f3e7e917217bda168706289a5  linux-arm64
+b4a5a6def9e4939bd57fcb9acd89590f7e871a97cb978b7b9361d93e2f2c1486  linux-amd64
