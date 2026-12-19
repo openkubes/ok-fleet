@@ -87,7 +87,7 @@ var Rules = map[string]string{
 	"vm-error":             "A KubeVirt virtual machine reports an error status.",
 	"vm-not-running":       "A virtual machine that should run (run strategy Always) is not running.",
 	"vm-guest-memory-high": "A virtual machine's guest memory in use is at or above 90%.",
-	"gpu-exhausted":        "All of a node's advertised GPU resource is allocated.",
+	"gpu-fully-allocated":  "All of a node's advertised GPU resource is allocated to Pods (a scheduling fact, not utilization or a failure).",
 	"gpu-unhealthy":        "A physical GPU is reported unhealthy, or GPU allocations cannot be verified.",
 }
 
@@ -295,7 +295,8 @@ func (b *builder) node(c topology.ClusterView, n topology.Node, vms map[string][
 	cpu, cok := pct(n.CPU)
 	mem, mok := pct(n.Mem)
 	if cok && cpu >= 90 || mok && mem >= 90 {
-		f := Finding{Rule: "host-pressure", Severity: Warning, Subject: s, Summary: fmt.Sprintf("Node %s is under resource pressure", n.Name), Next: []string{describe}}
+		f := Finding{Rule: "host-pressure", Severity: Warning, Subject: s, Summary: fmt.Sprintf("Node %s is under resource pressure", n.Name),
+			Next: []string{describe, cmdPrefix(s) + " get pods -A -o wide --field-selector spec.nodeName=" + n.Name}}
 		if cok {
 			f.Facts = append(f.Facts, b.fact(s, "CPU used %", fmt.Sprint(cpu), "metrics.k8s.io", "fresh"))
 		}
@@ -435,7 +436,7 @@ func (b *builder) gpu(c topology.ClusterView, h topology.GPUHost) {
 			if r.Allocated > r.Allocatable {
 				sev = Warning
 			}
-			b.add(Finding{Rule: "gpu-exhausted", Severity: sev, Subject: s, Detail: r.Name,
+			b.add(Finding{Rule: "gpu-fully-allocated", Severity: sev, Subject: s, Detail: r.Name,
 				Summary: fmt.Sprintf("%s on %s fully allocated (%d/%d)", r.Name, h.Node, r.Allocated, r.Allocatable),
 				Facts: []Fact{b.fact(s, "resource kind", string(r.Kind), "node status", ""),
 					b.fact(s, "allocated", fmt.Sprint(r.Allocated), "Pod requests", ""),

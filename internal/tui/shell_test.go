@@ -98,4 +98,14 @@ func TestShellPaletteCommand(t *testing.T) {
 	if !m.shellConfirm || !strings.Contains(view, "OPERATOR SHELL") {
 		t.Fatalf(":shell opens the confirmation\n%s", view)
 	}
+	m.key(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(key(':'))
+	if l := ansi.Strip(strings.Join(m.paletteLines(), "\n")); !strings.Contains(l, "also ! from any view") {
+		t.Fatalf("the palette names the ! shortcut\n%s", l)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(key('?'))
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "Operator shell") {
+		t.Fatalf("help names the operator shell\n%s", v)
+	}
 }

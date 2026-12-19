@@ -40,13 +40,49 @@ possibly related), `workload-unavailable`, `service-no-endpoints` (info: ok2
 cannot tell an outage from a workload scaled to zero; only when fully synced),
 `vm-error` (not `Unknown` or `WaitingForReceiver`), `vm-not-running` (run
 strategy Always, no instance, complete VM inventory only; Halted VMs are not
-findings), `vm-guest-memory-high`, `gpu-exhausted` and `gpu-unhealthy` (one
+findings), `vm-guest-memory-high`, `gpu-fully-allocated` and `gpu-unhealthy` (one
 finding per resource or GPU).
 
 Missing telemetry is **coverage**, never health: disconnected/syncing clusters,
 restricted or partial reads, absent/stale node metrics, KubeVirt restricted or
 unavailable, a partial VM inventory, absent guest metrics, absent DCGM — each listed per cluster; stale
 values never raise findings.
+
+### Presentation (final polish)
+
+- **AI answers** are rendered as Markdown — headings, paragraphs, bullet and
+  numbered lists with hanging indents, single blank lines between blocks, line
+  breaks preserved — within the body width, every line sanitized. Fenced code
+  blocks are marked "AI-written — not verified, never run by OK Fleet; use the
+  numbered next steps".
+- **Prompt:** at most 180 words in three sections — *Observed* (bundle facts
+  with evidence IDs), *Likely causes* (hypotheses, worded as such, tied to
+  evidence), *Read-only checks* (in words; no kubectl or shell commands, because
+  the operator has deterministic commands).
+- **Commands** are only the deterministic next steps, generated from the
+  observed object with explicit `--kubeconfig`, `--context` and `-n`; for host
+  pressure also `get pods -A -o wide --field-selector spec.nodeName=<node>`.
+  Nothing is executed; AI text is never turned into a command.
+- **Summary** column uses the remaining width and wraps onto a second line.
+- `gpu-exhausted` is renamed **`gpu-fully-allocated`**: allocation is a
+  scheduling fact, not utilization or a failure.
+- The shell shortcut `!` appears in the help, the palette entry and the
+  dashboard and diagnostics footers.
+
+### In-TUI provider and model configuration — assessment (not implemented)
+
+A `:ai` screen could list the configured provider, model and share level and
+let the operator switch **among options already allowed at start**: models
+offered by the loopback Ollama (`GET /api/tags` through the same restricted
+client, which would need its egress policy extended by that one path), the share
+level, or `none`. The consent boundary would stay intact if: a provider or
+endpoint can never be added from the TUI (Anthropic stays opt-in by start
+flags, its key only from the environment); every change resets consent so the
+next send shows the preview again with the new destination, model and level;
+the share level can be raised to `names` only with an explicit confirmation; and
+the active provider is always shown on the preview. Effort about half a session.
+Recommendation: defer — flags cover acceptance, and switching models mid-session
+is the only real gain.
 
 ## AI providers (`--ai-provider`, default `none`)
 

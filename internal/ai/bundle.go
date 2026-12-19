@@ -192,7 +192,12 @@ func (b Bundle) Check(answer string) (unknown []string, citesAny bool) {
 // System is the fixed instruction sent with every bundle.
 const System = `You help a Kubernetes operator interpret deterministic diagnostic findings from a read-only fleet viewer.
 The user message is a JSON evidence bundle. Findings have IDs (F1…), evidence has IDs (E1…); "coverage" lists areas that could not be observed.
-Explain the most likely causes and how the findings relate, and suggest safe, read-only next checks.
-Cite the evidence IDs you rely on in brackets, for example [E3]. Use only the bundle; say when the evidence is insufficient or coverage is missing.
-Never claim to have run commands or to have changed anything. Do not propose destructive actions as next checks.
-Names may be pseudonyms such as node-2; use them as given. Answer in at most 250 words.`
+Answer in Markdown with exactly three short sections:
+## Observed
+Only facts from the bundle, each with its evidence ID in brackets, for example [E3].
+## Likely causes
+Hypotheses, clearly worded as such ("may", "could"), each tied to the evidence it rests on. Say when evidence or coverage is insufficient.
+## Read-only checks
+At most four checks, described in words. Do not write kubectl or shell commands: the operator has verified commands for each finding.
+Use only the bundle. Never claim to have run anything or changed anything; never suggest destructive actions.
+Names may be pseudonyms such as node-2; write them exactly as given, with plain ASCII hyphens. At most 180 words.`

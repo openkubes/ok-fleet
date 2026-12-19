@@ -8,4 +8,5 @@
 | Operator shell | `!` / `:shell` implemented (owner GO) |
 | Live acceptance | not started — needs owner approval (local Ollama; read-only fleet) |
 | Frozen | v1.0.0, v1.0.1 (PR #9, `release/v1.0.1`), Run 9 (`667e5ec`) |
+| Remaining gaps | `03-QUALIFICATION-GAPS.md` (Anthropic live, DCGM/HAMi live, formal v1.2.0 qualification) |
 | Not done (owner-gated) | merge, signing, publication, release qualification of v1.2.0 (new dependencies → notices/SBOM) |

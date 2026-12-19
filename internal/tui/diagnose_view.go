@@ -186,18 +186,27 @@ func (m *Model) diagTableLines() []string {
 		}
 		return out
 	}
+	const summaryCol = 5
 	widths := make([]int, len(cols))
 	for i, c := range cols {
 		widths[i] = len(c.title)
 		for _, f := range rows {
 			widths[i] = max(widths[i], ansi.StringWidth(safe(c.value(f))))
 		}
-		widths[i] = min(widths[i], 60)
+		widths[i] = min(widths[i], 44)
 	}
 	visible := []int{0, 1, 2, 3, 4, 5}
 	if off := m.topo.colOffset; off > 0 {
 		visible = append([]int{2}, []int{0, 1, 3, 4, 5}[min(off, 4):]...)
 	}
+	// SUMMARY (always last) takes the remaining width and wraps onto a second line.
+	prefix := 0
+	for _, i := range visible {
+		if i != summaryCol {
+			prefix += widths[i] + 2
+		}
+	}
+	widths[summaryCol] = max(24, width-4-prefix)
 	render := func(get func(i int) string) string {
 		var parts []string
 		for _, i := range visible {
@@ -218,12 +227,24 @@ func (m *Model) diagTableLines() []string {
 	}
 	for _, f := range rows {
 		glyph, role := sevRole(f.Severity)
-		line := render(func(i int) string { return cols[i].value(f) })
+		summary := wrapTo(safe(f.Summary), widths[summaryCol])
+		if len(summary) > 2 {
+			summary = []string{summary[0], fit(summary[1]+" "+strings.Join(summary[2:], " "), widths[summaryCol])}
+		}
+		line := render(func(i int) string {
+			if i == summaryCol {
+				return summary[0]
+			}
+			return cols[i].value(f)
+		})
 		if m.topo.sel == findingKey(f) && !m.sidebarFocused() {
 			out = append(out, selMarker+" "+t.style(role).Render(glyph)+" "+lipgloss.NewStyle().Reverse(true).Render(fit(line, width-4)))
-			continue
+		} else {
+			out = append(out, "  "+t.style(role).Render(glyph)+" "+fit(line, width-4))
 		}
-		out = append(out, "  "+t.style(role).Render(glyph)+" "+fit(line, width-4))
+		if len(summary) > 1 && slices.Contains(visible, summaryCol) {
+			out = append(out, t.style("muted").Render(fit(strings.Repeat(" ", 4+prefix)+summary[1], width)))
+		}
 	}
 	return out
 }
@@ -304,9 +325,7 @@ func (m *Model) diagDetailLines() []string {
 		if !a.cites {
 			out = append(out, t.style("pending").Render("cites no evidence — treat as unsupported"))
 		}
-		for _, l := range wrapTo(safe(a.answer), width) {
-			out = append(out, l)
-		}
+		out = append(out, m.renderMarkdown(a.answer, width)...)
 		out = append(out, "", t.style("muted").Render("Evidence as sent (the IDs the answer cites):"))
 		for _, bf := range a.bundle.Findings {
 			for _, e := range bf.Evidence {

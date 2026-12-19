@@ -64,7 +64,7 @@ func TestEachRuleWithEvidenceAndReadOnlyNextSteps(t *testing.T) {
 	r := Analyze(topology.Snapshot{Clusters: []topology.ClusterView{c}})
 	got := rules(r)
 	for _, rule := range []string{"node-not-ready", "node-cordoned", "host-pressure", "pod-failing", "pod-unschedulable", "workload-unavailable",
-		"service-no-endpoints", "vm-error", "vm-not-running", "vm-guest-memory-high", "gpu-exhausted", "gpu-unhealthy"} {
+		"service-no-endpoints", "vm-error", "vm-not-running", "vm-guest-memory-high", "gpu-fully-allocated", "gpu-unhealthy"} {
 		f, ok := got[rule]
 		if !ok {
 			t.Fatalf("missing %s in %+v", rule, r.Findings)
@@ -225,7 +225,7 @@ func TestReviewFixesRuleFalsePositivesAndUniqueness(t *testing.T) {
 		}
 	}
 	if count["pod-failing"] != 1 || count["pod-unschedulable"] != 0 || count["vm-not-running"] != 0 || count["vm-error"] != 0 ||
-		count["gpu-exhausted"] != 2 || count["gpu-unhealthy"] != 3 {
+		count["gpu-fully-allocated"] != 2 || count["gpu-unhealthy"] != 3 {
 		t.Fatalf("counts = %v", count)
 	}
 	gap := false
@@ -234,5 +234,14 @@ func TestReviewFixesRuleFalsePositivesAndUniqueness(t *testing.T) {
 	}
 	if !gap {
 		t.Fatal("a partial VM inventory is a coverage gap")
+	}
+}
+
+func TestHostPressureNextStepsTargetTheNodeExplicitly(t *testing.T) {
+	c := healthy("a")
+	c.Nodes[0].Mem = fresh(62, 64)
+	r := Analyze(topology.Snapshot{Clusters: []topology.ClusterView{c}})
+	if len(r.Findings) != 1 || r.Findings[0].Next[1] != "kubectl --kubeconfig /k/a.yaml --context a get pods -A -o wide --field-selector spec.nodeName=a-n1" {
+		t.Fatalf("next steps = %+v", r.Findings)
 	}
 }

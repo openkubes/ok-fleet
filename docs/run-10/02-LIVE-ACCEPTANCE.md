@@ -20,7 +20,7 @@ Read-only, no new RBAC, no infrastructure change, no Anthropic call. Evidence:
 
 | Check | Result |
 |---|---|
-| Deterministic findings | 0 critical · 15 warning · 2 info on the live fleet: workloads unavailable and failing Pods (ok-ai, ok-mgmt), host pressure (ok-ai and ok-mgmt nodes), VM guest memory 93 % (ok-infra), `nvidia.com/gpu` fully allocated on ok-gpu, a Service without endpoints (info) |
+| Deterministic findings | 0 critical · 15 warning · 2 info on the live fleet: workloads unavailable and failing Pods (ok-ai, ok-mgmt), host pressure (ok-ai and ok-mgmt nodes), VM guest memory 93 % (ok-infra), `nvidia.com/gpu` fully allocated on ok-gpu (rule now `gpu-fully-allocated`), a Service without endpoints (info) |
 | Coverage | ok-infra GPU utilization (DCGM) absent; `kind-wjax-demo` disconnected — listed as "not assessed, not healthy" |
 | Cross-cluster view | the same machine visible from both sides: ok-ai node `ok-ai-workers-qb4gh-4hr4g` memory 96 % and its VM on ok-infra 93 % guest memory. The `node-not-ready` providerID correlation had no live trigger (no NotReady tenant node) — qualified by fixtures |
 | Pseudonymization | payload contained only `cluster-N`/`node-N` references, rule meanings, values, sources, states — no names, contexts, kubeconfig paths, commands |

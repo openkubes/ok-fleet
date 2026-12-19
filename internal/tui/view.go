@@ -320,7 +320,7 @@ func (m *Model) footer() string {
 		if m.width < 76 {
 			return "Tab Focus  n NS  : Go  ? Help  f Full  Enter Target  x Pods"
 		}
-		return "Tab Focus   n Namespace   : Go   ? Help   f Fullscreen   Enter Target   x Pods   c Contexts   r Retry"
+		return "Tab Focus   n Namespace   : Go   ? Help   f Fullscreen   Enter Target   x Pods   c Contexts   r Retry   ! Shell"
 	case palette:
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case namespaces:
