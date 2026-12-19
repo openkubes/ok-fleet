@@ -23,6 +23,7 @@ done
 
 tmpl="$REL_ROOT/packaging/homebrew/ok-fleet.rb"
 sed \
+  -e "s|version \"APPROVED_TAG\"|version \"${TAG#v}\"|" \
   -e "s|APPROVED_TAG|$TAG|g" \
   -e "s|REPLACE_WITH_RELEASE_SHA256_darwin_arm64|$da|" \
   -e "s|REPLACE_WITH_RELEASE_SHA256_darwin_amd64|$di|" \

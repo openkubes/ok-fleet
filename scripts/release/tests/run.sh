@@ -125,8 +125,15 @@ A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
   && ok "retired Run 5 digest is NOT the active baseline" || bad "Run5 digest still active"
 # package versions must be valid for dpkg (start with a digit) and the RPM
 # install check must look for the kernel architecture names nfpm produces
-grep -qE -- '--version "[0-9][^"]*\$\{OK2_APP_BASELINE' "$ROOT/.github/workflows/release.yml" \
-  && ok "workflow package version starts with a digit" || bad "workflow package version invalid for dpkg"
+W="$ROOT/.github/workflows/release.yml"
+grep -qE '^  OK2_RELEASE_TAG: "v[0-9]+\.[0-9]+\.[0-9]+"' "$W" && ok "release tag is vMAJOR.MINOR.PATCH" || bad "release tag format"
+[ "$(grep -c '"${OK2_RELEASE_TAG}"' "$W")" = 2 ] && ok "archives and packages use the release tag" || bad "release tag not used consistently"
+grep -q '^VERSION=${VERSION#v}' "$REL/packages.sh" && ok "packages strip the v for dpkg/rpm" || bad "package version keeps the v"
+mkdir -p "$TMP/fr"; for p in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
+  printf '%064d  archives/ok2-v1.0.0-%s.tar.gz\n' 0 "$p"; done > "$TMP/fr/SHA256SUMS"
+if sh "$REL/formula.sh" "$TMP/fr" v1.0.0 "$TMP/fr/f.rb" >/dev/null 2>&1 && grep -q 'version "1.0.0"' "$TMP/fr/f.rb" \
+   && grep -q 'releases/download/v1.0.0/ok2-v1.0.0-linux-amd64.tar.gz' "$TMP/fr/f.rb" && ! grep -q 'REPLACE_WITH\|APPROVED_TAG' "$TMP/fr/f.rb"; then
+  ok "formula: version 1.0.0, tag v1.0.0 URLs, all digests filled"; else bad "formula version/tag rendering"; fi
 grep -q 'arm64) rpm_arch=aarch64' "$REL/install-qualify.sh" && grep -q 'amd64) rpm_arch=x86_64' "$REL/install-qualify.sh" \
   && ok "install-qualify maps RPM architectures" || bad "install-qualify RPM arch mapping"
 # the orchestrator's evidence dir must not dirty the tree before build.sh's gate

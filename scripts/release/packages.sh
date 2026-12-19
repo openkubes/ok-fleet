@@ -12,6 +12,7 @@ rel_init
 BIN=${1:?usage: packages.sh <binaries-dir> <out-dir> <version>}
 OUT=${2:?usage: packages.sh <binaries-dir> <out-dir> <version>}
 VERSION=${3:?usage: packages.sh <binaries-dir> <out-dir> <version>}
+VERSION=${VERSION#v}   # release tag v1.0.0 -> package version 1.0.0 (dpkg/rpm)
 mkdir -p "$OUT"
 need nfpm
 rel_assert_source
