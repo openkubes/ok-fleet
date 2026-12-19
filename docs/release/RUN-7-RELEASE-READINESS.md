@@ -103,6 +103,7 @@ the same binaries; their wrapper digests are recomputed in CI and signed there.
 | Same-version `rpm -U` | refused by rpm | `--replacepkgs`, like the DEB check |
 | `qualify.sh` | evidence under `out/` failed `build.sh`'s clean-tree gate | local git exclude after the clean-source check |
 | Mach-O import test on macOS | positive case failed: codesign/spctl correctly reject the synthetic signature | asserts the fail-closed rejection on macOS, the positive import on Linux; gate unchanged |
+| SBOM platform | `cyclonedx-gomod` stamped every package URL with the *generating host's* GOOS/GOARCH (the accepted CI run labelled the darwin and linux-arm64 SBOMs `linux/amd64`) | generator runs with each target's GOOS/GOARCH; `sbom-check.py` fails closed unless every Go package URL matches the target; build-info recorded path-independently |
 
 No change to the signing identity, fail-closed gates or the no-publish design.
 
@@ -128,6 +129,12 @@ No change to the signing identity, fail-closed gates or the no-publish design.
 
 ## 7. Known limitations
 
+**RPM build-machine metadata (reproducibility limitation, accepted for v1.0.0).**
+RPMs built on different machines differ only in the `BUILDHOST` header (the
+builder's hostname); their payload digests, file contents and build time are
+identical. Binaries, archives and DEBs are byte-identical across builders. Verify
+RPM equivalence with `rpm -qp --qf '%{PAYLOADDIGEST}\n'`.
+
 See `docs/run-7/07-RELEASE-NOTES.md` and `docs/run-7/06-GATE-B-RESULT.md`:
 unavailable API-server audit evidence; reconnect, RBAC rule-drop and endpoint
 correlation not exercised live; more than two clusters only in simulation; Pod
@@ -137,7 +144,8 @@ yet notarized; `ok2 --help` shows the short tagline and no version.
 ## 8. Owner actions required for v1.0.0
 
 1. Resolve the legal entity (Clouds Sky GmbH vs Kubernauts GmbH) for `NOTICE`,
-   packages and signing.
+   packages and signing. Restrict the `release` environment to `main`
+   (`docs/release/OWNER-ACTIONS.md` §A.1) and verify it before any signed run.
 2. Review and merge PR #7 into `main`.
 3. Dispatch `ok2 release (gated)` from `main`:
    `app_sha=77f067aa5038e10f98cae4c89ec156f823bd40cb`, `tooling_sha=<merge commit>`,

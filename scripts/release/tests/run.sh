@@ -136,6 +136,24 @@ if sh "$REL/formula.sh" "$TMP/fr" v1.0.0 "$TMP/fr/f.rb" >/dev/null 2>&1 && grep 
   ok "formula: version 1.0.0, tag v1.0.0 URLs, all digests filled"; else bad "formula version/tag rendering"; fi
 grep -q 'arm64) rpm_arch=aarch64' "$REL/install-qualify.sh" && grep -q 'amd64) rpm_arch=x86_64' "$REL/install-qualify.sh" \
   && ok "install-qualify maps RPM architectures" || bad "install-qualify RPM arch mapping"
+# SBOMs must describe each binary's target platform, not the generating host
+S="$REL/sbom.sh"
+grep -q 'GOOS=${platform%-\*} GOARCH=${platform#\*-} "$GOBIN/cyclonedx-gomod" bin' "$S" \
+  && ok "sbom generator runs with the target GOOS/GOARCH" || bad "sbom generator uses the host platform"
+grep -q 'sbom-check.py" "$sbom" "${platform%-\*}" "${platform#\*-}"' "$S" \
+  && ok "sbom.sh verifies every SBOM's platform" || bad "sbom.sh does not verify SBOM platform"
+sbom() {  # sbom <file> <meta-qualifiers> <component-qualifiers>
+  printf '{"metadata":{"component":{"purl":"pkg:golang/x/ok2@v?%s"}},"components":[{"purl":"pkg:golang/a/b@v1?%s&type=module"},{"purl":"pkg:generic/other@1"}]}' "$2" "$3" > "$1"; }
+sbom "$TMP/sb-ok.json"   "goarch=arm64&goos=darwin" "goarch=arm64&goos=darwin"
+sbom "$TMP/sb-host.json" "goarch=arm64&goos=darwin" "goarch=amd64&goos=linux"
+sbom "$TMP/sb-meta.json" "goarch=amd64&goos=linux"  "goarch=arm64&goos=darwin"
+sbom "$TMP/sb-none.json" "x=1" "x=1"
+printf '{"components":[]}' > "$TMP/sb-empty.json"
+expect_ok   "sbom-check: target platform passes"        python3 "$REL/sbom-check.py" "$TMP/sb-ok.json" darwin arm64
+expect_fail "sbom-check: host-platform component fails" python3 "$REL/sbom-check.py" "$TMP/sb-host.json" darwin arm64
+expect_fail "sbom-check: wrong main component fails"    python3 "$REL/sbom-check.py" "$TMP/sb-meta.json" darwin arm64
+expect_fail "sbom-check: missing qualifiers fail"       python3 "$REL/sbom-check.py" "$TMP/sb-none.json" darwin arm64
+expect_fail "sbom-check: no Go packages fails"          python3 "$REL/sbom-check.py" "$TMP/sb-empty.json" darwin arm64
 # the orchestrator's evidence dir must not dirty the tree before build.sh's gate
 grep -q '^rel_git_exclude out$' "$REL/qualify.sh" \
   && ok "qualify excludes its evidence dir from buildvcs" || bad "qualify evidence dir dirties the tree"
