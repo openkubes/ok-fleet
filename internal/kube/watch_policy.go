@@ -46,6 +46,12 @@ var (
 		ListKind: "VirtualMachineInstanceList", ItemKind: "VirtualMachineInstance", Namespaced: true,
 	}
 	PodMetrics = podMetrics
+	// KubeVirts locates KubeVirt installations (the virt-handler namespace).
+	// LIST only; the cluster-scoped KubeVirt CR is installer-controlled.
+	KubeVirts = resource.Definition{
+		GroupVersion: "kubevirt.io/v1", Plural: "kubevirts",
+		ListKind: "KubeVirtList", ItemKind: "KubeVirt", Namespaced: true,
+	}
 )
 
 // virt-handler metrics are reached only through the API server Pod proxy, on the
@@ -82,6 +88,9 @@ func (g readPolicy) watchAllows(path, raw string) bool {
 	}
 	if path == g.origin.Path+definitionRoot(podMetrics)+"/"+podMetrics.Plural { // launcher usage: LIST-only
 		return launcherQuery(raw)
+	}
+	if path == g.origin.Path+definitionRoot(KubeVirts)+"/"+KubeVirts.Plural { // installations: LIST-only
+		return listQuery(raw)
 	}
 	if g.handlerMetricsRoute(path) {
 		return raw == ""

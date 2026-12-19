@@ -168,7 +168,7 @@ KubeVirt is detected automatically; a cluster without it says *KubeVirt not dete
 | Filter, sort, scroll columns (table) | `/`, `s` (then `d` for direction), ← → |
 | Return to the fleet overview | Esc |
 
-The VM views need `get`, `list` and `watch` on Nodes, Pods, `kubevirt.io` VirtualMachines and VirtualMachineInstances, and `list` on `metrics.k8s.io` nodes and Pods. Guest metrics additionally need the optional elevated read `get pods/proxy` in the KubeVirt namespace. [Read-only RBAC](docs/run-8/ok-fleet-vm-readonly-rbac.yaml) · [Design and metric semantics](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
+The VM views need `get`, `list` and `watch` on Nodes, Pods, `kubevirt.io` VirtualMachines and VirtualMachineInstances, `list` on `kubevirt.io` KubeVirts, and `list` on `metrics.k8s.io` nodes and Pods. Guest metrics additionally need the optional elevated read `get pods/proxy` in the KubeVirt namespace. [Read-only RBAC](docs/run-8/ok-fleet-vm-readonly-rbac.yaml) · [Design and metric semantics](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
 
 ## Topology Demo
 

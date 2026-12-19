@@ -24,6 +24,7 @@ func TestWatchPolicyKubeVirtReadsAreExactAndOptional(t *testing.T) {
 		{"/apis/metrics.k8s.io/v1beta1/pods", launcher},
 		{"/apis/metrics.k8s.io/v1beta1/pods", enc(url.Values{"limit": {"250"}, "labelSelector": {LauncherSelector}, "continue": {"abc"}})},
 		{handlerPath, ""},
+		{"/apis/kubevirt.io/v1/kubevirts", "limit=250"},
 		{"/api/v1/namespaces/openshift-cnv/pods/https:virt-handler-x1:8443/proxy/metrics", ""},
 	} {
 		if !g.allows(c.path, c.raw) {
@@ -33,6 +34,7 @@ func TestWatchPolicyKubeVirtReadsAreExactAndOptional(t *testing.T) {
 	for _, c := range []struct{ path, raw string }{
 		// no mutation-adjacent or other KubeVirt resources
 		{"/apis/kubevirt.io/v1/virtualmachineinstancemigrations", watch},
+		{"/apis/kubevirt.io/v1/kubevirts", watch}, // installations: LIST only
 		{"/apis/kubevirt.io/v1/namespaces/ok-ai/virtualmachines/vm-1", ""},
 		{"/apis/subresources.kubevirt.io/v1/namespaces/ok-ai/virtualmachineinstances/vm-1/guestosinfo", ""},
 		{"/apis/subresources.kubevirt.io/v1/namespaces/ok-ai/virtualmachineinstances/vm-1/console", ""},

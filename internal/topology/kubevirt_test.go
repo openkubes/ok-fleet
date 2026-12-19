@@ -310,7 +310,7 @@ func TestGuestMetricsSemanticsRestrictedStaleAndReset(t *testing.T) {
 		"virtualmachineinstances": {vmiObj(t, "a", "web", "vmi-web", "vm-web", "host-1", nil)},
 		"pods":                    {handlerPod(t, "virt-handler-1", "host-1")},
 	})
-	if hs, ok := e.handlers(); !ok || len(hs) != 1 || hs[0].name != "virt-handler-1" || hs[0].node != "host-1" {
+	if hs, ok := e.handlers(map[string]bool{"kubevirt": true}); !ok || len(hs) != 1 || hs[0].name != "virt-handler-1" || hs[0].node != "host-1" {
 		t.Fatalf("handlers = %+v %v", hs, ok)
 	}
 	// One observation: configured resources only, no fabricated rate.
@@ -411,6 +411,10 @@ func (f *vmClient) List(ctx context.Context, d resource.Definition, ns string, m
 	if d.GroupVersion == "metrics.k8s.io/v1beta1" {
 		return "1", true, kube.Responded
 	}
+	if d.Plural == "kubevirts" {
+		_ = fn(json.RawMessage(`{"metadata":{"name":"kubevirt","namespace":"kubevirt"}}`))
+		return "1", true, kube.Responded
+	}
 	for _, raw := range f.lists[d.Plural] {
 		_ = fn(raw)
 	}
@@ -503,5 +507,70 @@ func TestVMLiveSourceOnClusterWithoutKubeVirt(t *testing.T) {
 			t.Fatalf("state = %v", cv.KubeVirt)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A look-alike virt-handler outside the KubeVirt installation namespace, or
+// owned by another DaemonSet, is never scraped — even when it sorts first.
+func TestOnlyGenuineVirtHandlersAreScraped(t *testing.T) {
+	e := vmEngine(t)
+	spoof := jsonOf(t, map[string]any{
+		"metadata": map[string]any{"name": "virt-handler-0-aaaaa", "namespace": "tenant", "uid": "s1",
+			"labels":          map[string]any{"kubevirt.io": "virt-handler"},
+			"ownerReferences": []any{map[string]any{"kind": "DaemonSet", "name": "virt-handler", "uid": "x"}}},
+		"spec": map[string]any{"nodeName": "host-1"}, "status": map[string]any{"phase": "Running"},
+	})
+	wrongOwner := jsonOf(t, map[string]any{
+		"metadata": map[string]any{"name": "virt-handler-0-bbbbb", "namespace": "kubevirt", "uid": "s2",
+			"labels":          map[string]any{"kubevirt.io": "virt-handler"},
+			"ownerReferences": []any{map[string]any{"kind": "DaemonSet", "name": "virt-handler-0", "uid": "y"}}},
+		"spec": map[string]any{"nodeName": "host-1"}, "status": map[string]any{"phase": "Running"},
+	})
+	syncAll(e, map[string][]json.RawMessage{"pods": {spoof, wrongOwner, handlerPod(t, "virt-handler-zz", "host-1")}})
+	hs, ok := e.handlers(map[string]bool{"kubevirt": true})
+	if !ok || len(hs) != 1 || hs[0].namespace != "kubevirt" || hs[0].name != "virt-handler-zz" {
+		t.Fatalf("handlers = %+v", hs)
+	}
+	if hs, _ := e.handlers(map[string]bool{}); len(hs) != 0 {
+		t.Fatal("without an observed KubeVirt installation nothing is scraped")
+	}
+}
+
+func TestGuestFeedWhenTheInstallationIsNotReadable(t *testing.T) {
+	c := &vmClient{states: map[string]kube.State{"kubevirts": kube.Forbidden}, scraped: make(chan string, 1),
+		lists: map[string][]json.RawMessage{"pods": {handlerPod(t, "virt-handler-1", "host-1")}}}
+	e := newVMEngine(Target{Name: "kv"}, c)
+	syncAll(e, map[string][]json.RawMessage{"pods": {handlerPod(t, "virt-handler-1", "host-1")}})
+	e.pollGuests(t.Context())
+	cv := e.view()
+	if cv.Guest != FeedRestricted || !strings.Contains(cv.GuestNote, "kubevirts") {
+		t.Fatalf("feed = %v %q", cv.Guest, cv.GuestNote)
+	}
+	select {
+	case got := <-c.scraped:
+		t.Fatalf("scraped %q without a readable installation", got)
+	default:
+	}
+}
+
+// No rate across an outage, and none when the summed vCPU series change.
+func TestCPURateNeedsAFreshSampleOverTheSameVCPUs(t *testing.T) {
+	t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	both := &guestRaw{ids: map[string]bool{"0": true, "1": true}, cpuSec: 215, hasCPU: true}
+	one := guestSample{node: "h", at: t0, cpuSec: 100, vcpus: 1, ids: "0"}
+	if s := nextSample("h", t0.Add(15*time.Second), both, one, true); s.rate {
+		t.Fatalf("changed vCPU set must not yield a rate: %+v", s)
+	}
+	prev := guestSample{node: "h", at: t0, cpuSec: 200, vcpus: 2, ids: "0,1"}
+	if s := nextSample("h", t0.Add(15*time.Second), both, prev, true); !s.rate || s.cores != 1 {
+		t.Fatalf("same vCPUs: %+v", s)
+	}
+	stale := prev
+	stale.stale = true
+	if s := nextSample("h", t0.Add(15*time.Second), both, stale, true); s.rate {
+		t.Fatal("a stale previous sample must not yield a rate")
+	}
+	if s := nextSample("h", t0.Add(10*time.Minute), both, prev, true); s.rate {
+		t.Fatal("a rate over an outage must not be shown as current")
 	}
 }

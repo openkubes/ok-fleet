@@ -49,6 +49,11 @@ rules:
   - apiGroups: ["kubevirt.io"]
     resources: ["virtualmachines", "virtualmachineinstances"]
     verbs: ["get", "list", "watch"]
+  # The KubeVirt installation CR — LIST only — locates the virt-handler
+  # namespace, so only the genuine virt-handler Pods are ever scraped.
+  - apiGroups: ["kubevirt.io"]
+    resources: ["kubevirts"]
+    verbs: ["get", "list"]
   # Host utilization and virt-launcher Pod usage — LIST only.
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]

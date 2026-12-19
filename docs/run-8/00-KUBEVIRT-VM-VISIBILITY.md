@@ -57,11 +57,15 @@ or agent dependency).
 | `L-CPU` / `L-MEM` | metrics.k8s.io Pods (`kubevirt.io=virt-launcher`) | launcher Pod usage — **not guest utilization** |
 
 Guest metrics are fetched with `GET /api/v1/namespaces/<ns>/pods/https:<virt-handler-pod>:8443/proxy/metrics`
-for each observed running virt-handler Pod (one per node), every 15 s, capped at
+for each observed running virt-handler Pod (one per node) — only Pods in the
+namespace of a KubeVirt installation (`kubevirt.io/v1` KubeVirt CR, LIST only),
+labelled `kubevirt.io=virt-handler` and owned by the DaemonSet `virt-handler`,
+so a look-alike Pod elsewhere is never read — every 15 s, capped at
 8 MiB and 64 KiB per line; only five allowlisted series are parsed. No
 Prometheus is installed or required.
 
-Never fabricated: one sample gives no CPU rate; a counter reset gives no rate; a
+Never fabricated: one sample gives no CPU rate; a counter reset, a changed set
+of vCPU series or a stale or outdated previous sample gives no rate; a
 failing virt-handler keeps its last values marked **stale** (`~`), aged out
 after three intervals; missing balloon statistics leave memory unavailable
 (`–`); a 403 marks the feed **restricted**; launcher usage never fills a guest
@@ -70,7 +74,7 @@ value.
 ## Security
 
 Read-only. The watcher policy gains exactly: list/watch of `virtualmachines`
-and `virtualmachineinstances`; LIST of `metrics.k8s.io` Pods only with the exact
+and `virtualmachineinstances`; LIST of `kubevirts`; LIST of `metrics.k8s.io` Pods only with the exact
 selector `kubevirt.io=virt-launcher`; and GET of
 `/api/v1/namespaces/<ns>/pods/https:virt-handler-<suffix>:8443/proxy/metrics`
 with no query. Everything else stays denied, including migrations, KubeVirt

@@ -21,6 +21,7 @@ var (
 	defVMs          = kube.VirtualMachines
 	defVMIs         = kube.VirtualMachineInstances
 	defPodMetrics   = kube.PodMetrics
+	defKubeVirts    = kube.KubeVirts
 	vmLabels        = []string{"virtualmachines", "virtualmachineinstances"}
 	maxHandlers     = 256
 	maxLauncherRows = 5000
@@ -214,6 +215,7 @@ type guestRaw struct {
 // guestSample is one VMI's latest observation from the virt-handler of node.
 type guestSample struct {
 	node                        string
+	ids                         string // the vCPU ids summed, sorted
 	at                          time.Time
 	cpuSec, cores               float64
 	vcpus                       int
@@ -329,7 +331,7 @@ func addSeries(acc map[string]*guestRaw, name string, labels map[string]string, 
 // wrong one.
 func nextSample(node string, at time.Time, g *guestRaw, prev guestSample, hadPrev bool) guestSample {
 	s := guestSample{
-		node: node, at: at, cpuSec: g.cpuSec, vcpus: len(g.ids),
+		node: node, at: at, cpuSec: g.cpuSec, vcpus: len(g.ids), ids: idSet(g.ids),
 		avail: g.avail, usable: g.usable, resident: g.resident,
 		hasAvail: g.hasAvail, hasUsable: g.hasUsable, hasRes: g.hasResident,
 	}
@@ -337,12 +339,23 @@ func nextSample(node string, at time.Time, g *guestRaw, prev guestSample, hadPre
 		s.vcpus = 0
 		return s
 	}
-	if hadPrev && prev.node == node && prev.vcpus > 0 && g.cpuSec >= prev.cpuSec {
-		if dt := at.Sub(prev.at).Seconds(); dt >= 1 {
+	// A rate needs a fresh previous sample over the same vCPUs: never across an
+	// outage (a long average shown as current) or a changed vCPU series set.
+	if hadPrev && !prev.stale && prev.node == node && prev.vcpus > 0 && prev.ids == s.ids && g.cpuSec >= prev.cpuSec {
+		if dt := at.Sub(prev.at).Seconds(); dt >= 1 && at.Sub(prev.at) <= guestFreshFor {
 			s.cores, s.rate = (g.cpuSec-prev.cpuSec)/dt, true
 		}
 	}
 	return s
+}
+
+func idSet(ids map[string]bool) string {
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
 }
 
 // guestKey identifies a VMI's sample from one node's virt-handler, so a

@@ -98,9 +98,27 @@ func (e *clusterEngine) pollLaunchers(ctx context.Context) {
 	}
 }
 
-// handlers lists the observed, running virt-handler Pods (owned by a DaemonSet,
-// labelled kubevirt.io=virt-handler), one per node, once Pods are synced.
-func (e *clusterEngine) handlers() ([]handlerRef, bool) {
+// installNamespaces lists the namespaces of the cluster's KubeVirt
+// installations (KubeVirt CRs). Only virt-handler Pods there are scraped, so a
+// look-alike Pod elsewhere is never read.
+func (e *clusterEngine) installNamespaces(ctx context.Context) (map[string]bool, kube.State) {
+	ns := map[string]bool{}
+	_, _, st := e.client.List(ctx, defKubeVirts, "", 1, 16, func(raw json.RawMessage) error {
+		var kv struct {
+			Metadata metaJSON `json:"metadata"`
+		}
+		if json.Unmarshal(raw, &kv) == nil && kv.Metadata.Namespace != "" {
+			ns[kv.Metadata.Namespace] = true
+		}
+		return nil
+	})
+	return ns, st
+}
+
+// handlers lists the observed, running virt-handler Pods — in a KubeVirt
+// installation namespace, labelled kubevirt.io=virt-handler and owned by the
+// DaemonSet virt-handler — one per node, once Pods are synced.
+func (e *clusterEngine) handlers(installs map[string]bool) ([]handlerRef, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if r := e.res["pods"]; r == nil || !r.synced {
@@ -108,7 +126,8 @@ func (e *clusterEngine) handlers() ([]handlerRef, bool) {
 	}
 	byNode := map[string]handlerRef{}
 	for _, p := range e.pods {
-		if p.kubevirt != "virt-handler" || p.ownerKind != "DaemonSet" || p.phase != PhaseRunning || p.node == "" || p.terminating {
+		if !installs[p.namespace] || p.kubevirt != "virt-handler" || p.ownerKind != "DaemonSet" || p.ownerName != "virt-handler" ||
+			p.phase != PhaseRunning || p.node == "" || p.terminating {
 			continue
 		}
 		if cur, ok := byNode[p.node]; !ok || p.name < cur.name {
@@ -128,7 +147,21 @@ func (e *clusterEngine) handlers() ([]handlerRef, bool) {
 
 // pollGuests scrapes every virt-handler once; false when Pods are not synced.
 func (e *clusterEngine) pollGuests(ctx context.Context) bool {
-	hs, ok := e.handlers()
+	installs, st := e.installNamespaces(ctx)
+	if ctx.Err() != nil {
+		return true
+	}
+	if st != kube.Responded {
+		e.mu.Lock()
+		e.guest = map[string]guestSample{}
+		e.guestFeed, e.guestNote = FeedAbsent, "KubeVirt installation not readable ("+string(st)+"): VM metrics need list kubevirts.kubevirt.io"
+		if st == kube.Forbidden {
+			e.guestFeed = FeedRestricted
+		}
+		e.mu.Unlock()
+		return true
+	}
+	hs, ok := e.handlers(installs)
 	if !ok {
 		return false
 	}
