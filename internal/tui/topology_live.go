@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -121,7 +122,7 @@ func (m *Model) syncLive() {
 		m.topo.snap = m.topo.live.Snapshot()
 	}
 	if groups := m.liveGroups(); len(groups) > 0 && m.selectedGroup(groups) < 0 && !m.topo.drill {
-		m.topo.sel = groups[0].key
+		m.topo.sel, m.topo.follow = groups[0].key, true
 	}
 }
 
@@ -221,6 +222,7 @@ func (m *Model) selectedGroup(groups []podGroup) int {
 // moveGroup moves the workload cursor by delta, or to the first workload of the
 // next/previous node when byNode is set.
 func (m *Model) moveGroup(delta int, byNode bool) {
+	m.topo.follow = true
 	groups := m.liveGroups()
 	if len(groups) == 0 {
 		return
@@ -300,6 +302,52 @@ func (t groupTally) notes() string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// selectEnd selects the first (or last) workload and shows the complete top
+// (or bottom) of the topology.
+func (m *Model) selectEnd(last bool) {
+	groups := m.liveGroups()
+	m.topo.follow = true
+	m.scroll = 0
+	if last {
+		m.scroll = math.MaxInt / 2 // clamped to the end when rendered
+	}
+	if len(groups) == 0 {
+		return
+	}
+	m.topo.sel = groups[0].key
+	if last {
+		m.topo.sel = groups[len(groups)-1].key
+	}
+}
+
+// selectionLine renders the live view and returns the selected workload's line.
+func (m *Model) selectionLine() (int, int) {
+	lines := m.renderLiveGrouped()
+	for i, l := range lines {
+		if strings.Contains(ansi.Strip(l), selMarker) {
+			return i, len(lines)
+		}
+	}
+	return -1, len(lines)
+}
+
+// pageTopology scrolls one viewport and selects the first workload visible
+// there, so Enter and the arrow keys continue from what is on screen.
+func (m *Model) pageTopology(dir int) {
+	page := max(1, m.topo.height)
+	_, total := m.selectionLine()
+	m.scroll = min(max(0, m.scroll+dir*page), max(0, total-page))
+	m.topo.follow = false
+	keep := m.topo.sel
+	for _, g := range m.liveGroups() {
+		m.topo.sel = g.key
+		if i, _ := m.selectionLine(); i >= m.scroll && i < m.scroll+page {
+			return
+		}
+	}
+	m.topo.sel = keep
 }
 
 // ----- layout -----
@@ -526,9 +574,9 @@ func (m *Model) topologyFooter() string {
 	case m.sidebarFocused():
 		return "↑ ↓ Cluster   Enter Connect   r Retry   Tab Topology   f Fullscreen   Esc Overview   q Quit"
 	case m.topo != nil && m.topo.drill:
-		return "↑ ↓ Scroll   Esc Topology   Tab Fleet   q Quit"
+		return "↑ ↓ Scroll   PgUp PgDn Page   Home End   Esc Topology   Tab Fleet   q Quit"
 	case m.topo != nil && m.topo.isLive:
-		return "↑ ↓ Workload   ← → Node   Enter Pods   Tab Fleet   c Color/Mono   f Fullscreen   Esc Overview   q Quit"
+		return "↑ ↓ Workload   ← → Node   PgUp PgDn Page   Home End   Enter Pods   Tab Fleet   c Mono   f Fullscreen   Esc Overview   q Quit"
 	}
-	return "Space Play/Pause   ] [ Scenario   → Step   c Color/Mono   ↑ ↓ Scroll   Tab Fleet   Esc Back   q Quit"
+	return "Space Play/Pause   ] [ Scenario   → Step   c Color/Mono   ↑ ↓ PgUp PgDn Scroll   Tab Fleet   Esc Back   q Quit"
 }

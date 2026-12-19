@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -33,6 +34,7 @@ type topologyState struct {
 	width, height int
 	sel           groupKey
 	drill         bool
+	follow        bool // viewport follows the selection; paging turns it off
 	sidebar       bool // sidebar focus to restore on exit
 }
 
@@ -163,14 +165,11 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		return m.topologyFleetKey(k)
 	}
 	if m.topo.drill {
-		switch k {
-		case "esc", "o":
-			m.topo.drill, m.scroll = false, 0
-		case "up", "k":
-			m.scroll = max(0, m.scroll-1)
-		case "down", "j":
-			m.scroll++
+		if k == "esc" || k == "o" {
+			m.topo.drill, m.scroll, m.topo.follow = false, 0, true
+			return nil
 		}
+		m.scrollKey(k)
 		return nil
 	}
 	switch k {
@@ -190,6 +189,14 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 			m.moveGroup(-1, true)
 		case "right", "l":
 			m.moveGroup(1, true)
+		case "home":
+			m.selectEnd(false)
+		case "end":
+			m.selectEnd(true)
+		case "pgup":
+			m.pageTopology(-1)
+		case "pgdown":
+			m.pageTopology(1)
 		case "enter":
 			if m.selectedGroup(m.liveGroups()) >= 0 {
 				m.topo.drill, m.scroll = true, 0
@@ -209,12 +216,29 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 	case "[", "p":
 		m.topo.load(m.topo.index - 1)
 		m.scroll = 0
+	default:
+		m.scrollKey(k)
+	}
+	return nil
+}
+
+// scrollKey scrolls a plain view (fixtures, Pod list); topologyLines clamps.
+func (m *Model) scrollKey(k string) {
+	page := max(1, m.topo.height)
+	switch k {
 	case "up", "k":
 		m.scroll = max(0, m.scroll-1)
 	case "down", "j":
-		m.scroll = m.scroll + 1
+		m.scroll++
+	case "pgup":
+		m.scroll = max(0, m.scroll-page)
+	case "pgdown":
+		m.scroll += page
+	case "home":
+		m.scroll = 0
+	case "end":
+		m.scroll = math.MaxInt / 2
 	}
-	return nil
 }
 
 // topologyFleetKey handles the focused fleet sidebar inside the topology:
@@ -274,22 +298,30 @@ func (m *Model) topologyLines(width, height int) []string {
 		}
 	}
 	avail := max(1, height)
-	if m.topo.isLive && !m.topo.drill {
+	if m.topo.isLive && !m.topo.drill && m.topo.follow {
 		m.scroll = followSelection(lines, m.scroll, avail)
 	}
-	start := min(m.scroll, max(0, len(lines)-avail))
-	return lines[start:min(len(lines), start+avail)]
+	m.scroll = min(max(0, m.scroll), max(0, len(lines)-avail)) // never past the end, also after a resize
+	return lines[m.scroll:min(len(lines), m.scroll+avail)]
 }
 
-// followSelection scrolls just enough to keep the selected workload visible.
+// followSelection keeps the selected workload visible. When the selection is
+// within the first (last) viewport it shows the complete top (bottom), so
+// cluster headers and node information are never left hidden; moving up keeps
+// a few lines of node context above the selection.
 func followSelection(lines []string, scroll, avail int) int {
+	const context = 4 // node title and meters above the first workload line
 	for i, l := range lines {
 		if !strings.Contains(ansi.Strip(l), selMarker) {
 			continue
 		}
 		switch {
-		case i < scroll:
-			return i
+		case i < avail:
+			return 0
+		case i >= len(lines)-avail:
+			return len(lines) - avail
+		case i < scroll+context:
+			return max(0, i-context)
 		case i >= scroll+avail:
 			return i - avail + 1
 		}
