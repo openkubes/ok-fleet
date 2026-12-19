@@ -39,16 +39,17 @@ type topologyState struct {
 
 	// VM mode (:vm-topology, :vms): the same live view over KubeVirt VMs. table
 	// selects the VM table; the rest is the table's sort, filter and columns.
-	vm, gpu, table     bool
-	filter             string
-	filtering, menu    bool
-	menuIndex, sortCol int
-	sortDesc           bool
-	colOffset          int
+	vm, gpu, diag, table bool
+	ai                   aiState
+	filter               string
+	filtering, menu      bool
+	menuIndex, sortCol   int
+	sortDesc             bool
+	colOffset            int
 }
 
 // extended reports a VM or GPU view (table, topology and details modes).
-func (t *topologyState) extended() bool { return t.vm || t.gpu }
+func (t *topologyState) extended() bool { return t.vm || t.gpu || t.diag }
 
 // topoW is the width available to the topology: the dashboard body column.
 func (m *Model) topoW() int {
@@ -184,7 +185,7 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		if m.topo.table && m.tableKey2(k) {
 			return nil
 		}
-		if k == "v" {
+		if k == "v" && !m.topo.diag {
 			m.topo.table, m.scroll, m.topo.follow = !m.topo.table, 0, true
 			return nil
 		}
@@ -197,6 +198,9 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		if m.topo.table && k != "esc" && k != "o" && k != "c" {
 			return nil
 		}
+	}
+	if m.topo.drill && m.topo.diag {
+		return m.diagDetailKey(k)
 	}
 	if m.topo.drill {
 		if k == "esc" || k == "o" {
@@ -313,6 +317,8 @@ func (m *Model) topologyLines(width, height int) []string {
 		lines = m.vmDetailLines()
 	case m.topo.isLive && m.topo.drill && m.topo.gpu:
 		lines = m.gpuDetailLines()
+	case m.topo.isLive && m.topo.drill && m.topo.diag:
+		lines = m.diagDetailLines()
 	case m.topo.isLive && m.topo.drill:
 		lines = m.podDetailLines()
 	case m.topo.isLive && (m.topo.live == nil || len(m.topo.snap.Clusters) == 0):
@@ -322,6 +328,9 @@ func (m *Model) topologyLines(width, height int) []string {
 		}
 		if m.topo.gpu {
 			title = "GPUS"
+		}
+		if m.topo.diag {
+			title = "DIAGNOSTICS"
 		}
 		lines = []string{
 			m.focusTitle(title), "",
@@ -333,6 +342,8 @@ func (m *Model) topologyLines(width, height int) []string {
 		lines = m.vmTableLines()
 	case m.topo.isLive && m.topo.gpu && m.topo.table:
 		lines = m.gpuTableLines()
+	case m.topo.isLive && m.topo.diag:
+		lines = m.diagTableLines()
 	case m.topo.isLive:
 		if width < liveMinCard && !m.topo.extended() {
 			lines = m.topoPlainLive()

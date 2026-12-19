@@ -35,6 +35,7 @@ type nodeRec struct {
 	ready, cordoned bool
 	allocCPU        string // status.allocatable.cpu, verbatim quantity
 	allocMem        string // status.allocatable.memory, verbatim quantity
+	providerID      string // spec.providerID (e.g. kubevirt://<VM name>)
 	// GPU facts (GPU topology): extended-resource capacity and allocatable,
 	// NVIDIA node labels (GPU feature discovery) and the HAMi device register.
 	extCap, extAlloc map[string]int64
@@ -175,7 +176,8 @@ func decodeNode(raw []byte) (nodeRec, bool) {
 	var n struct {
 		Metadata metaJSON `json:"metadata"`
 		Spec     struct {
-			Unschedulable bool `json:"unschedulable"`
+			Unschedulable bool   `json:"unschedulable"`
+			ProviderID    string `json:"providerID"`
 		} `json:"spec"`
 		Status struct {
 			Conditions []struct {
@@ -190,7 +192,7 @@ func decodeNode(raw []byte) (nodeRec, bool) {
 		return nodeRec{}, false
 	}
 	rec := nodeRec{
-		name: n.Metadata.Name, cordoned: n.Spec.Unschedulable,
+		name: n.Metadata.Name, cordoned: n.Spec.Unschedulable, providerID: n.Spec.ProviderID,
 		allocCPU: n.Status.Allocatable["cpu"], allocMem: n.Status.Allocatable["memory"],
 		extCap: extended(n.Status.Capacity), extAlloc: extended(n.Status.Allocatable),
 		hamiRegister: n.Metadata.Annotations["hami.io/node-nvidia-register"],
@@ -531,7 +533,7 @@ func buildClusterView(id fleet.ID, name string, watch WatchHealth, sync SyncStat
 	for _, n := range names {
 		node := Node{Name: n, CPU: Meter{State: FeedAbsent}, Mem: Meter{State: FeedAbsent}, Pods: byNode[n]}
 		if rec, known := c.nodes[n]; known {
-			node.Roles, node.Ready, node.Cordoned = rec.roles, rec.ready, rec.cordoned
+			node.Roles, node.Ready, node.Cordoned, node.ProviderID = rec.roles, rec.ready, rec.cordoned, rec.providerID
 			node.CPU, node.Mem = nodeMeters(rec, c.metrics[n], metricsState)
 		}
 		cv.Nodes = append(cv.Nodes, node)

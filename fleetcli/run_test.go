@@ -50,3 +50,23 @@ func TestGPUMetricsNamespaceFlagIsValidated(t *testing.T) {
 		t.Fatalf("help: %v\n%s", err, out.String())
 	}
 }
+
+func TestAIFlagsAreValidatedBeforeStart(t *testing.T) {
+	var out strings.Builder
+	t.Setenv("OK2_EMPTY_KEY", "")
+	for _, bad := range [][]string{
+		{"--ai-provider", "openai"},
+		{"--ai-provider", "ollama"}, // model required
+		{"--ai-provider", "ollama", "--ai-model", "m", "--ai-endpoint", "http://10.0.0.1:11434"}, // loopback only
+		{"--ai-provider", "anthropic", "--ai-key-env", "OK2_EMPTY_KEY"},
+		{"--ai-share", "everything"},
+	} {
+		if err := Run(t.Context(), bad, strings.NewReader(""), &out, "OK Fleet"); err == nil {
+			t.Fatalf("%v must be rejected", bad)
+		}
+	}
+	out.Reset()
+	if err := Run(t.Context(), []string{"--help"}, strings.NewReader(""), &out, "OK Fleet"); err != nil || !strings.Contains(out.String(), "--ai-provider none|ollama|anthropic") {
+		t.Fatalf("help: %v", err)
+	}
+}

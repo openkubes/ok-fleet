@@ -8,6 +8,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/ai"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/forwarding"
@@ -63,6 +64,8 @@ type Model struct {
 	resourceCancel    context.CancelFunc
 	nearLimit         int64
 	gpuTrusted        []string // namespaces explicitly trusted for GPU exporters
+	aiProvider        ai.Provider
+	aiShare           ai.Level
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool
@@ -204,6 +207,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p := m.namespacePicker; p != nil {
 			p.input.SetWidth(max(1, msg.Width-8))
 		}
+	case aiAnswerMsg:
+		m.applyAIAnswer(msg)
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 		m.styleSearch(&m.filter)

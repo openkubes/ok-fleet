@@ -25,6 +25,27 @@ func newGPUEngine(t Target, c liveClient, configured []string) *clusterEngine {
 	return e
 }
 
+// newDiagnoseEngine observes everything the diagnostics correlate: workloads
+// and Services (the core, deciding health), KubeVirt VMs with guest and
+// launcher metrics, and GPUs with trusted exporters. Each facet keeps its own
+// optional, explicit state.
+func newDiagnoseEngine(t Target, c liveClient, trusted []string) *clusterEngine {
+	e := newClusterEngine(t, c)
+	e.vmMode, e.gpuMode = true, true
+	e.gpuConfigured = slices.Clone(trusted)
+	e.labels = append(slices.Clone(watchLabels), vmLabels...)
+	for _, l := range vmLabels {
+		e.res[l] = &resState{health: WatchReconnecting}
+	}
+	return e
+}
+
+// NewDiagnoseLiveSource observes the targets for :diagnose through the same
+// bounded, read-only engine.
+func NewDiagnoseLiveSource(targets []Target, trusted []string) (*LiveSource, error) {
+	return newLiveSource(targets, func(t Target, c liveClient) *clusterEngine { return newDiagnoseEngine(t, c, trusted) })
+}
+
 // NewGPULiveSource observes the GPUs of the targets through the same bounded,
 // read-only engine (GPU topology and the GPU table).
 func NewGPULiveSource(targets []Target, trusted []string) (*LiveSource, error) {

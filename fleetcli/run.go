@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/ai"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/config"
 	"github.com/openkubes/ok-fleet/internal/fleet"
@@ -73,6 +74,11 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 		gpuNamespaces = append(gpuNamespaces, s)
 		return nil
 	})
+	aiProvider := flags.String("ai-provider", "none", "Optional AI explanation provider: none, ollama, anthropic")
+	aiModel := flags.String("ai-model", "", "AI model")
+	aiEndpoint := flags.String("ai-endpoint", "", "Ollama loopback URL")
+	aiKeyEnv := flags.String("ai-key-env", ai.DefaultKeyEnv, "Environment variable holding the Anthropic API key")
+	aiShare := flags.String("ai-share", string(ai.Findings), "AI share level: findings (pseudonymized) or names")
 	nearLimit := flags.Int64("near-limit", 90, "Near-limit filter percentage")
 	warn := flags.Int64("utilization-warn", 70, "Utilization warning percentage")
 	critical := flags.Int64("utilization-critical", 90, "Utilization critical percentage")
@@ -95,11 +101,23 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 		fmt.Fprintln(output, "  --no-branding                   Hide the OpenKubes signet")
 		fmt.Fprintln(output, "  --log-tail LINES                Initial Pod log tail length (default 100)")
 		fmt.Fprintln(output, "  --gpu-metrics-namespace NS      Trust GPU exporters (DCGM, HAMi monitor) in NS (repeatable)")
+		fmt.Fprintln(output, "  --ai-provider none|ollama|anthropic  Optional AI explanation of :diagnose findings (default none)")
+		fmt.Fprintln(output, "  --ai-model MODEL                AI model (ollama: required; anthropic: default claude-opus-5-5)")
+		fmt.Fprintln(output, "  --ai-endpoint URL               Ollama loopback URL (default http://127.0.0.1:11434)")
+		fmt.Fprintln(output, "  --ai-key-env NAME               Environment variable with the Anthropic API key (default ANTHROPIC_API_KEY)")
+		fmt.Fprintln(output, "  --ai-share findings|names       Share pseudonymized findings (default) or real object names")
 		return nil
 	}
 	if err != nil || *logTail < 1 || *logTail > kube.MaxLogTail || *nearLimit < 1 || *nearLimit > 10000 ||
 		*warn < 1 || *critical <= *warn || *critical > 10000 {
 		return errors.New("Invalid options. Use --help for the supported flags.")
+	}
+	if *aiShare != string(ai.Findings) && *aiShare != string(ai.Names) {
+		return errors.New("Invalid --ai-share. Use findings or names.")
+	}
+	provider, err := ai.New(ai.Config{Provider: *aiProvider, Model: *aiModel, Endpoint: *aiEndpoint, KeyEnv: *aiKeyEnv, Share: ai.Level(*aiShare)})
+	if err != nil {
+		return err
 	}
 	home, _ := os.UserHomeDir()
 	store, err := config.NewStore(*configPath, home)
@@ -120,6 +138,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	model := tui.New(ctx, app.NewWithConfig(paths, store, *configPath != "", preferShell), headerBrand(productName))
 	model.SetNearLimit(*nearLimit)
 	model.SetGPUMetricsNamespaces(gpuNamespaces)
+	model.SetAI(provider, ai.Level(*aiShare))
 	model.SetLogTail(*logTail)
 	model.SetUtilizationThresholds(*warn, *critical)
 	model.SetASCII(*ascii || asciiLocale())

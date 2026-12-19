@@ -191,12 +191,13 @@ func (m Meter) Percent() int {
 
 // Node is an observed node and the pods scheduled on it.
 type Node struct {
-	Name     string
-	Roles    []string
-	Ready    bool
-	Cordoned bool // SchedulingDisabled — an observed condition, not an ok2 action
-	CPU, Mem Meter
-	Pods     []Pod
+	Name       string
+	Roles      []string
+	Ready      bool
+	Cordoned   bool   // SchedulingDisabled — an observed condition, not an ok2 action
+	ProviderID string // spec.providerID, verbatim (cross-cluster correlation)
+	CPU, Mem   Meter
+	Pods       []Pod
 }
 
 // Pod is identified by UID and never conflated with another.

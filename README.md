@@ -178,6 +178,12 @@ Advertised resources, allocations, physical GPUs and utilization are shown separ
 
 The GPU views need `get`, `list` and `watch` on Nodes and Pods, and `list` on `nvidia.com` ClusterPolicies; VM attribution uses the KubeVirt reads of the VM views. Exporter metrics additionally need the optional elevated read `get pods/proxy` in the exporter namespace. [Read-only RBAC](docs/run-9/ok-fleet-gpu-readonly-rbac.yaml) · [Design and capabilities](docs/run-9/00-GPU-VISIBILITY.md)
 
+## Diagnostics
+
+Run `:diagnose` for evidence-based findings across the connected fleet: nodes, workloads, Services, KubeVirt VMs and GPUs — including a tenant cluster's node correlated with the VM it runs on in another cluster. Every finding lists its observed evidence and read-only next steps (`kubectl get/describe/logs`) that you can copy with `1`–`9`; OK Fleet never runs them. What could not be observed is listed as a coverage gap, never as healthy.
+
+An AI explanation is optional and off by default: `--ai-provider ollama --ai-model MODEL` (loopback only; reach an in-cluster Ollama through a port-forward) or `--ai-provider anthropic` (API key from `ANTHROPIC_API_KEY` or `--ai-key-env`). Press `a` on a finding to preview exactly what would be sent — by default with pseudonymized names (`--ai-share findings`); nothing is sent until you press Enter. Answers are marked unverified and checked for their evidence citations. [Design and data boundaries](docs/run-10/01-DIAGNOSTICS.md)
+
 ## Topology Demo
 
 Run `:demo` to explore OK Fleet's topology without a Kubernetes cluster. Six simulated scenarios cover a healthy two-cluster fleet, a blue-green switch, a rolling update, a node drain, a restricted cluster and an event timeline. The view is labelled **DEMO — Simulation** and never contacts a cluster.

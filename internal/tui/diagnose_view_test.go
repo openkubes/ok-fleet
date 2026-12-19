@@ -1,0 +1,177 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/openkubes/ok-fleet/internal/ai"
+	"github.com/openkubes/ok-fleet/internal/app"
+	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/topology"
+)
+
+// fakeAI records every bundle it receives.
+type fakeAI struct {
+	sent   []ai.Bundle
+	answer string
+	err    error
+	remote bool
+}
+
+func (f *fakeAI) Name() string        { return "fake model" }
+func (f *fakeAI) Destination() string { return "https://ai.invalid/v1/messages (remote)" }
+func (f *fakeAI) Remote() bool        { return f.remote }
+func (f *fakeAI) Explain(_ context.Context, b ai.Bundle) (string, error) {
+	f.sent = append(f.sent, b)
+	return f.answer, f.err
+}
+
+// diagFleet: a host cluster whose VM backs a NotReady tenant node, a failing
+// workload, and a cluster without metrics.
+func diagFleet() topology.Snapshot {
+	fresh := topology.FeedFresh
+	host := topology.ClusterView{ID: fleet.ID{Source: "/k/infra.yaml", Context: "infra"}, Name: "infra", Watch: topology.WatchLive, Sync: topology.SyncSynced,
+		Metrics: fresh, KubeVirt: topology.KubeVirtLive, Guest: fresh,
+		Nodes: []topology.Node{{Name: "host-1", Ready: true, CPU: meter(2, 16, fresh), Mem: meter(8, 64, fresh)}},
+		VMs:   []topology.VM{{Namespace: "tenant", Name: "tenant-cp-1", Status: "Stopped", RunStrategy: "Always"}}}
+	tenant := topology.ClusterView{ID: fleet.ID{Source: "/k/tenant.yaml", Context: "tenant"}, Name: "tenant", Watch: topology.WatchLive, Sync: topology.SyncSynced,
+		Metrics: topology.FeedAbsent, KubeVirt: topology.KubeVirtAbsent,
+		Nodes: []topology.Node{{Name: "tenant-cp-1", Ready: false, ProviderID: "kubevirt://tenant-cp-1"},
+			{Name: "tenant-w-1", Ready: true, Pods: []topology.Pod{{UID: "p", Name: "api-1", Namespace: "app", OwnerKind: "ReplicaSet", OwnerName: "api-x", Phase: topology.PhaseRunning, Reason: "CrashLoopBackOff"}}}}}
+	return topology.Snapshot{Clusters: []topology.ClusterView{host, tenant}}
+}
+
+func diagModel(t *testing.T, p ai.Provider) *Model {
+	t.Helper()
+	m := &Model{width: 200, height: 60, dark: true}
+	m.SetAI(p, ai.Findings)
+	m.enterLiveTopology(topology.NewFixtureSource(topology.Scenario{Name: "diag", Frames: []topology.Snapshot{diagFleet()}}))
+	m.topo.diag, m.topo.table = true, true
+	m.syncLive()
+	return m
+}
+
+func TestDiagnoseTableShowsFindingsAndCoverage(t *testing.T) {
+	m := diagModel(t, nil)
+	f := plain(m, 220, 60)
+	for _, want := range []string{"read-only diagnostics", "1 critical", "coverage gaps (1) — not assessed, not healthy:", "tenant: node utilization absent",
+		"AI explanation off (--ai-provider)", "SEVERITY", "SUBJECT", "RULE", "node-not-ready", "vm-not-running", "pod-failing",
+		"it runs as VM tenant/tenant-"} {
+		if !strings.Contains(f, want) {
+			t.Fatalf("diagnose table missing %q\n%s", want, f)
+		}
+	}
+	keys := m.tableKeys()
+	if len(keys) != 3 || m.topo.sel != keys[0] || !strings.HasPrefix(keys[0].name, "node-not-ready|") {
+		t.Fatalf("first row is the critical finding: %+v", keys)
+	}
+	m.screen = topologyScreen
+	m.key(tea.KeyPressMsg{Code: '/', Text: "/"})
+	for _, r := range "crash" {
+		m.key(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m.key(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if rows := m.diagRows(); len(rows) != 1 || rows[0].Rule != "pod-failing" {
+		t.Fatalf("filter rows = %+v", rows)
+	}
+}
+
+func TestFindingDetailsEvidenceCorrelationAndCopy(t *testing.T) {
+	m := diagModel(t, nil)
+	m.topologyKey("enter")
+	d := plain(m, 200, 60)
+	for _, want := range []string{"FINDING", "critical", "node-not-ready", "Evidence", "E1", "Ready = false", "VM status = Stopped",
+		"Correlated", "infra  VirtualMachine tenant/tenant-cp-1", "Not assessed in tenant: node utilization absent",
+		"Next steps", "read-only · shown, never run · 1–9 copies", " 1 kubectl --kubeconfig /k/tenant.yaml --context tenant describe node tenant-cp-1",
+		"kubectl --kubeconfig /k/infra.yaml --context infra -n tenant describe vmi tenant-cp-1", "AI interpretation", "off — start ok2 with --ai-provider"} {
+		if !strings.Contains(d, want) {
+			t.Fatalf("details missing %q\n%s", want, d)
+		}
+	}
+	cmd := m.topologyKey("1")
+	if cmd == nil || !strings.Contains(plain(m, 200, 60), "copied to the clipboard: kubectl") {
+		t.Fatal("1 copies the first next step")
+	}
+	if m.topologyKey("9") != nil {
+		t.Fatal("a missing next step copies nothing")
+	}
+	if m.topologyKey("a") != nil || m.topo.ai.stage != aiIdle {
+		t.Fatal("without a provider, a does nothing")
+	}
+	m.topologyKey("esc")
+	if m.topo.drill {
+		t.Fatal("Esc returns to the findings")
+	}
+}
+
+func TestAIExplanationIsPreviewedConsentedAndValidated(t *testing.T) {
+	p := &fakeAI{remote: true, answer: "node-1 on cluster-1 is down because virtualmachine-1 on cluster-2 is Stopped [E1][E2]; see also [E77]."}
+	m := diagModel(t, p)
+	m.topologyKey("enter")
+	if m.topologyKey("a") != nil || m.topo.ai.stage != aiPreview || len(p.sent) != 0 {
+		t.Fatal("a only opens the preview; nothing is sent")
+	}
+	pv := plain(m, 200, 200)
+	for _, want := range []string{"SEND TO AI?", "exactly this payload", "https://ai.invalid/v1/messages (remote)", "share level findings",
+		"This leaves your workstation.", "Enter send · Esc cancel", `"rule": "node-not-ready"`, "Node cluster-1/node-1", `"id": "E1"`} {
+		if !strings.Contains(pv, want) {
+			t.Fatalf("preview missing %q\n%s", want, pv)
+		}
+	}
+	for _, leak := range []string{"tenant-cp-1", "/k/", "--context", "kubectl", "infra"} {
+		if strings.Contains(pv[strings.Index(pv, "{"):], leak) {
+			t.Fatalf("pseudonymized payload leaks %q\n%s", leak, pv)
+		}
+	}
+	m.topologyKey("esc")
+	if m.topo.ai.stage != aiIdle || len(p.sent) != 0 {
+		t.Fatal("Esc cancels without sending")
+	}
+	m.topologyKey("a")
+	cmd := m.topologyKey("enter")
+	if cmd == nil || m.topo.ai.stage != aiWaiting {
+		t.Fatal("Enter sends")
+	}
+	msg := cmd()
+	if len(p.sent) != 1 || p.sent[0].JSON() != m.topo.ai.bundle.JSON() {
+		t.Fatal("exactly the previewed bundle is sent")
+	}
+	m.Update(msg)
+	d := plain(m, 200, 200)
+	if !strings.Contains(d, "tenant-cp-1 on tenant is down because tenant-cp-1 on infra is Stopped [E1][E2]") ||
+		!strings.Contains(d, "cites evidence that does not exist: E77") || !strings.Contains(d, "unverified · recommendations only") {
+		t.Fatalf("answer\n%s", d)
+	}
+	// A stale answer (older request) is ignored.
+	m.Update(aiAnswerMsg{seq: 0, answer: "old"})
+	if strings.Contains(plain(m, 200, 200), "old") {
+		t.Fatal("stale answers are ignored")
+	}
+	// Failures are shown, never retried with another provider.
+	p.err = errors.New("anthropic answered HTTP 529")
+	m.topologyKey("a")
+	m.Update(m.topologyKey("enter")())
+	if d := plain(m, 200, 200); !strings.Contains(d, "AI explanation failed: anthropic answered HTTP 529") || len(p.sent) != 2 {
+		t.Fatalf("failure\n%s", d)
+	}
+}
+
+func TestDiagnoseCommandTitleAndBranding(t *testing.T) {
+	m := New(t.Context(), app.New(fleet.Inputs{}), "OpenKubes OK Fleet")
+	t.Cleanup(m.Close)
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	for _, cmd := range []string{":diagnose", ":diag"} {
+		view := runCommand(t, m, cmd)
+		if m.screen != topologyScreen || m.topo == nil || !m.topo.diag || !strings.Contains(view, "OpenKubes OK Fleet  |  Diagnostics") || !strings.Contains(view, "DIAGNOSTICS") {
+			t.Fatalf("%s\n%s", cmd, view)
+		}
+	}
+	m.Update(key(':'))
+	if l := ansi.Strip(strings.Join(m.paletteLines(), "\n")); !strings.Contains(l, ":diagnose") {
+		t.Fatal("palette lists :diagnose")
+	}
+}

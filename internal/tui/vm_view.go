@@ -49,6 +49,8 @@ func (m *Model) vmTitle() string { return m.extTitle() }
 // extTitle is the title of a VM or GPU view.
 func (m *Model) extTitle() string {
 	switch {
+	case m.topo.diag:
+		return "Diagnostics"
 	case m.topo.gpu && m.topo.table:
 		return "GPUs"
 	case m.topo.gpu:
@@ -62,6 +64,12 @@ func (m *Model) extTitle() string {
 // tableKeys is the current table's row order as selection keys.
 func (m *Model) tableKeys() []groupKey {
 	var out []groupKey
+	if m.topo.diag {
+		for _, f := range m.diagRows() {
+			out = append(out, findingKey(f))
+		}
+		return out
+	}
 	if m.topo.gpu {
 		for _, r := range m.gpuRows() {
 			out = append(out, r.key)
@@ -79,7 +87,7 @@ func (m *Model) tableKeys() []groupKey {
 func (m *Model) selectedRow() int {
 	s := m.topo.sel
 	for i, k := range m.tableKeys() {
-		if m.topo.gpu && k == s || !m.topo.gpu && k.cluster == s.cluster && k.ns == s.ns && k.name == s.name {
+		if (m.topo.gpu || m.topo.diag) && k == s || !m.topo.gpu && !m.topo.diag && k.cluster == s.cluster && k.ns == s.ns && k.name == s.name {
 			return i
 		}
 	}
@@ -87,6 +95,9 @@ func (m *Model) selectedRow() int {
 }
 
 func (m *Model) tableColumnCount() int {
+	if m.topo.diag {
+		return len(diagColumns())
+	}
 	if m.topo.gpu {
 		return len(gpuColumns())
 	}

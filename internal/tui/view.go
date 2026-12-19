@@ -284,7 +284,7 @@ func (m *Model) panelLines() []string {
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
 			":topology  Live Topology of connected clusters    :demo  Topology Demo (simulation)",
 			":vms  Virtual Machines (KubeVirt)    :vm-topology  VM Topology    v  Table/Topology",
-			":gpus  GPUs (NVIDIA, HAMi)    :gpu-topology  GPU Topology",
+			":gpus  GPUs (NVIDIA, HAMi)    :gpu-topology  GPU Topology    :diagnose  Diagnostics",
 			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {
