@@ -1,10 +1,10 @@
-# OK Fleet v1.0.0
+# OK Fleet v1.0.1
 
 One Terminal. Any Cluster. See your fleet in motion.
 
 OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary: no agent, no server component, no cluster-side install.
 
-OK Fleet v1.0.0 is the first public release (CLI `ok2`, Apache-2.0). Run 7 added Live Topology and the Topology Demo. It was accepted personally against two live clusters with a dedicated read-only identity; see the [Run 7 acceptance result](docs/run-7/06-GATE-B-RESULT.md) and [release notes](docs/run-7/07-RELEASE-NOTES.md). Run 5 functionality is unchanged and covered by its regression tests. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md)
+OK Fleet v1.0.1 adds read-only KubeVirt virtual machine visibility (`:vms`, `:vm-topology`) to the first public release v1.0.0 (CLI `ok2`, Apache-2.0). It was accepted personally on a live KubeVirt cluster with a dedicated read-only identity; see the [Run 8 acceptance result](docs/run-8/02-LIVE-ACCEPTANCE.md) and [v1.0.1 release notes](docs/run-8/01-RELEASE-NOTES.md). Run 7 added Live Topology and the Topology Demo ([acceptance](docs/run-7/06-GATE-B-RESULT.md), [v1.0.0 release notes](docs/run-7/07-RELEASE-NOTES.md)); earlier functionality is unchanged and covered by its regression tests. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md) · [VM visibility design](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
 
 ## Work in the terminal
 
@@ -35,15 +35,15 @@ To follow a workload, select its namespace, highlight the Pod, then press `l` an
 
 ## Install
 
-Every channel installs the same reproducible, signed v1.0.0 bytes. The commands work once the owner has published the signed v1.0.0 release.
+Every channel installs the same reproducible, signed v1.0.1 bytes. The commands work once the owner has published the signed v1.0.1 release.
 
 | Channel | Command |
 | --- | --- |
-| Installer (macOS, Linux, WSL2) | `curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.0.0/install.sh \| OK2_VERSION=v1.0.0 sh` |
+| Installer (macOS, Linux, WSL2) | `curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.0.1/install.sh \| OK2_VERSION=v1.0.1 sh` |
 | Homebrew (macOS, Linux) | `brew tap openkubes/tap && brew install ok-fleet` |
-| Debian, Ubuntu | `sudo dpkg -i ok-fleet_1.0.0_amd64.deb` (or `_arm64`) |
-| Fedora, RHEL | `sudo rpm -i ok-fleet-1.0.0-1.x86_64.rpm` (or `.aarch64`) |
-| Archive | `ok2-v1.0.0-<os>-<arch>.tar.gz` for darwin or linux, amd64 or arm64 |
+| Debian, Ubuntu | `sudo dpkg -i ok-fleet_1.0.1_amd64.deb` (or `_arm64`) |
+| Fedora, RHEL | `sudo rpm -i ok-fleet-1.0.1-1.x86_64.rpm` (or `.aarch64`) |
+| Archive | `ok2-v1.0.1-<os>-<arch>.tar.gz` for darwin or linux, amd64 or arm64 |
 
 The installer requires `cosign`. It refuses to install unless both the keyless signature over `SHA256SUMS` (one exact GitHub Actions identity) and the archive checksum verify. It installs `ok2` rootless into `~/.local/bin` and never overwrites an unrelated `ok2` already on your PATH. For packages and archives, download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the release and run `scripts/release/verify.sh <download-dir>` before installing. Then run `ok2 --help`.
 
