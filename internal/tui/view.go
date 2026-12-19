@@ -136,7 +136,7 @@ func (m *Model) title(width int) string {
 
 func (m *Model) View() tea.View {
 	lines := m.headerLines()
-	if m.screen == dashboard {
+	if m.screen == dashboard || m.screen == topologyScreen {
 		lines = append(lines, m.dashboardLines()...)
 	} else if m.screen == palette {
 		lines = append(lines, m.paletteLines()...)
@@ -146,8 +146,6 @@ func (m *Model) View() tea.View {
 		lines = append(lines, m.namespaceLines()...)
 	} else if m.screen == operationScreen {
 		lines = append(lines, m.operationLines()...)
-	} else if m.screen == topologyScreen {
-		lines = append(lines, m.topologyLines()...)
 	} else {
 		panel := m.panelLines()
 		start := min(m.scroll, max(0, len(panel)-m.panelHeight()))
@@ -278,6 +276,8 @@ func (m *Model) panelLines() []string {
 			"↑ ↓  Select or scroll     r  Refresh    Esc  Back    q  Quit",
 			":events  Namespace events    :pf  Port forward manager",
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
+			":topology-live  Live topology of connected clusters, beside the fleet",
+			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {
 			body = append(body, "", strings.Join(m.resourceActions(), "    "),
@@ -310,7 +310,7 @@ func (m *Model) footer() string {
 	case operationScreen:
 		return m.operationFooter()
 	case topologyScreen:
-		return "Space Play/Pause   ] [ Scenario   → Step   c Color/Mono   ↑ ↓ Scroll   Esc Back   q Quit"
+		return m.topologyFooter()
 	case configuration:
 		return "↑ ↓ Scroll   r Reload configuration   Esc Fleet   q Quit"
 	case issues, help:

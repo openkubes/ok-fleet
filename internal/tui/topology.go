@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/openkubes/ok-fleet/internal/topology"
 )
 
@@ -26,6 +27,49 @@ type topologyState struct {
 	isLive    bool
 	live      topology.Source
 	gatedNote string
+
+	// Fleet integration: the topology renders in the dashboard body beside the
+	// persistent fleet sidebar. sel is the workload cursor, drill the Pod list.
+	width, height int
+	sel           groupKey
+	drill         bool
+	sidebar       bool // sidebar focus to restore on exit
+}
+
+// topoW is the width available to the topology: the dashboard body column.
+func (m *Model) topoW() int {
+	if m.topo != nil && m.topo.width > 0 {
+		return m.topo.width
+	}
+	return m.width
+}
+
+// openTopology replaces any active topology, stopping its source first so a
+// re-entry never leaks watches, and focuses the topology body.
+func (m *Model) openTopology(state *topologyState) {
+	sidebar := m.sidebar
+	if m.topo != nil {
+		sidebar = m.topo.sidebar
+		m.stopTopology()
+	}
+	state.sidebar = sidebar
+	m.topo = state
+	m.sidebar = false
+	m.screen, m.scroll = topologyScreen, 0
+}
+
+func (m *Model) stopTopology() {
+	if m.topo == nil {
+		return
+	}
+	switch {
+	case m.topo.isLive && m.topo.live != nil:
+		m.topo.live.Stop()
+	case !m.topo.isLive && m.topo.source != nil:
+		m.topo.source.Stop()
+	}
+	m.sidebar = m.topo.sidebar
+	m.topo = nil
 }
 
 // enterTopology opens the topology screen on the first fixture scenario.
@@ -34,70 +78,37 @@ func (m *Model) enterTopology() tea.Cmd {
 	if len(scenarios) == 0 {
 		return nil
 	}
-	m.topo = &topologyState{scenarios: scenarios, playing: true}
-	m.topo.load(0)
-	m.screen, m.scroll = topologyScreen, 0
+	state := &topologyState{scenarios: scenarios, playing: true}
+	state.load(0)
+	m.openTopology(state)
 	return nil
 }
 
-// liveTargets builds read-only live-topology targets from the clusters the user
-// has already connected (monitored) in the fleet. It reuses each session's
-// existing read-only material; a cluster whose material cannot be rebuilt is
-// skipped. No endpoint is dialed here — the LiveSource dials when it lists.
-func (m *Model) liveTargets() []topology.Target {
-	if m.monitor == nil {
-		return nil
-	}
-	var out []topology.Target
-	for _, s := range m.monitor.Monitored() {
-		mat, err := s.Material()
-		if err != nil {
-			continue
-		}
-		e := s.Entry()
-		out = append(out, topology.Target{ID: e.ID, Name: e.DisplayName(), Material: mat})
-	}
-	return out
-}
-
-// launchLiveTopology opens live topology over the connected read-only clusters.
-// With none connected it shows a notice instead of contacting any cluster.
+// launchLiveTopology opens live topology over the connected read-only clusters
+// and keeps following the fleet: connecting or disconnecting a cluster in the
+// sidebar adds or stops that cluster's source. With none connected it shows a
+// notice and contacts no cluster.
 func (m *Model) launchLiveTopology() tea.Cmd {
-	targets := m.liveTargets()
-	if len(targets) == 0 {
-		return m.enterLiveTopology(nil)
-	}
-	src, err := topology.NewLiveSource(targets)
-	if err != nil {
-		return m.enterLiveTopology(nil)
-	}
-	return m.enterLiveTopology(src)
+	cmd := m.enterLiveTopology(newLiveSet())
+	m.syncLive()
+	return cmd
 }
 
 // enterLiveTopology opens the topology screen on a live topology.Source. A nil
 // source means no read-only cluster is connected yet: the screen shows a notice
 // and never contacts a cluster. Live observation stays strictly read-only.
 func (m *Model) enterLiveTopology(src topology.Source) tea.Cmd {
-	m.topo = &topologyState{isLive: true, live: src, playing: true}
+	state := &topologyState{isLive: true, live: src, playing: true,
+		gatedNote: "No connected clusters. Connect a read-only cluster in the fleet: press Tab, select it and press Enter."}
 	if src != nil {
-		m.topo.snap = src.Snapshot()
-	} else {
-		m.topo.gatedNote = "No connected clusters. Connect a read-only cluster in the fleet, then run :topology-live."
+		state.snap = src.Snapshot()
 	}
-	m.screen, m.scroll = topologyScreen, 0
+	m.openTopology(state)
 	return nil
 }
 
 func (m *Model) exitTopology() {
-	if m.topo != nil {
-		switch {
-		case m.topo.isLive && m.topo.live != nil:
-			m.topo.live.Stop()
-		case !m.topo.isLive && m.topo.source != nil:
-			m.topo.source.Stop()
-		}
-		m.topo = nil
-	}
+	m.stopTopology()
 	m.screen, m.scroll = dashboard, 0
 }
 
@@ -140,26 +151,64 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		m.exitTopology()
 		return nil
 	}
+	// Fleet keys keep their Run 5 meaning while the topology is open.
+	switch k {
+	case "tab", "f":
+		return m.dashboardKey(k)
+	case ":":
+		m.exitTopology()
+		return m.dashboardKey(k)
+	}
+	if m.sidebarFocused() {
+		return m.topologyFleetKey(k)
+	}
+	if m.topo.drill {
+		switch k {
+		case "esc", "o":
+			m.topo.drill, m.scroll = false, 0
+		case "up", "k":
+			m.scroll = max(0, m.scroll-1)
+		case "down", "j":
+			m.scroll++
+		}
+		return nil
+	}
 	switch k {
 	case "esc", "o":
 		m.exitTopology()
-	case " ", "space":
-		m.topo.playing = !m.topo.playing
+		return nil
 	case "c":
 		m.topo.mono = !m.topo.mono
+	}
+	if m.topo.isLive {
+		switch k {
+		case "up", "k":
+			m.moveGroup(-1, false)
+		case "down", "j":
+			m.moveGroup(1, false)
+		case "left", "h":
+			m.moveGroup(-1, true)
+		case "right", "l":
+			m.moveGroup(1, true)
+		case "enter":
+			if m.selectedGroup(m.liveGroups()) >= 0 {
+				m.topo.drill, m.scroll = true, 0
+			}
+		}
+		return nil
+	}
+	switch k {
+	case " ", "space":
+		m.topo.playing = !m.topo.playing
 	case "right", "l", ".":
 		m.topo.playing = false
 		m.topo.advance()
 	case "]", "n":
-		if !m.topo.isLive {
-			m.topo.load(m.topo.index + 1)
-			m.scroll = 0
-		}
+		m.topo.load(m.topo.index + 1)
+		m.scroll = 0
 	case "[", "p":
-		if !m.topo.isLive {
-			m.topo.load(m.topo.index - 1)
-			m.scroll = 0
-		}
+		m.topo.load(m.topo.index - 1)
+		m.scroll = 0
 	case "up", "k":
 		m.scroll = max(0, m.scroll-1)
 	case "down", "j":
@@ -168,37 +217,85 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 	return nil
 }
 
+// topologyFleetKey handles the focused fleet sidebar inside the topology:
+// select a cluster, connect it with Enter, retry with r. Connecting adds the
+// cluster to live topology on the next sync; nothing else is opened.
+func (m *Model) topologyFleetKey(k string) tea.Cmd {
+	switch k {
+	case "esc", "o":
+		m.exitTopology()
+	case "up", "k":
+		m.active = max(0, m.active-1)
+		return m.schedule()
+	case "down", "j":
+		m.active = min(m.active+1, max(0, len(m.fleetRows)-1))
+		return m.schedule()
+	case "enter":
+		if !m.loading && len(m.fleetRows) > 0 {
+			return m.connect(m.fleetRows[m.active])
+		}
+	case "r":
+		if !m.loading && len(m.fleetRows) > 0 {
+			return m.dashboardKey(k)
+		}
+	}
+	return nil
+}
+
 // topologyLines renders the current frame. Fixture scenarios named "timeline"
 // use the event-timeline renderer; the rest use the fleet topology renderer.
-func (m *Model) topologyLines() []string {
+func (m *Model) topologyLines(width, height int) []string {
 	if m.topo == nil {
 		return []string{"No topology source."}
 	}
+	m.topo.width, m.topo.height = width, height
 	var lines []string
 	switch {
-	case m.topo.isLive && m.topo.live == nil:
+	case m.topo.isLive && m.topo.drill:
+		lines = m.podDetailLines()
+	case m.topo.isLive && (m.topo.live == nil || len(m.topo.snap.Clusters) == 0):
 		lines = []string{
 			m.focusTitle("LIVE TOPOLOGY"), "",
 			m.muted(m.topo.gatedNote),
 			m.muted("Live topology observes the clusters you've connected, read-only — no mutations."),
 		}
 	case m.topo.isLive:
-		if m.width < 64 {
+		if width < liveMinCard {
 			lines = m.topoPlainLive()
 		} else {
-			lines = m.renderLive()
+			lines = m.renderLiveGrouped()
 		}
 	default:
 		sc := m.topo.scenario()
-		if m.width < 64 {
+		if width < 64 {
 			lines = m.topoPlain(sc) // monochrome-safe fallback on narrow terminals
 		} else {
 			lines = m.renderTopology(sc)
 		}
 	}
-	avail := max(1, m.panelHeight())
+	avail := max(1, height)
+	if m.topo.isLive && !m.topo.drill {
+		m.scroll = followSelection(lines, m.scroll, avail)
+	}
 	start := min(m.scroll, max(0, len(lines)-avail))
 	return lines[start:min(len(lines), start+avail)]
+}
+
+// followSelection scrolls just enough to keep the selected workload visible.
+func followSelection(lines []string, scroll, avail int) int {
+	for i, l := range lines {
+		if !strings.Contains(ansi.Strip(l), selMarker) {
+			continue
+		}
+		switch {
+		case i < scroll:
+			return i
+		case i >= scroll+avail:
+			return i - avail + 1
+		}
+		return scroll
+	}
+	return scroll
 }
 
 // topoPlainLive is the narrow-terminal fallback for live mode.
@@ -208,7 +305,7 @@ func (m *Model) topoPlainLive() []string {
 		m.muted("read-only live observation · observed " + m.topo.snap.Observed.Format("15:04:05")),
 		"",
 	}
-	return append(head, topology.Render(m.topo.snap, m.width, 0)...)
+	return append(head, topology.Render(m.topo.snap, m.topoW(), 0)...)
 }
 
 // topoPlain is the plain line fallback (narrow terminals), reusing the
@@ -230,13 +327,13 @@ func (m *Model) topoPlain(sc topology.Scenario) []string {
 	if len(m.topo.snap.Clusters) > 0 {
 		switch sc.Name {
 		case "timeline":
-			body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.width, 0)
+			body = topology.RenderTimeline(m.topo.snap.Clusters[0], m.topoW(), 0)
 		case "blue-green", "rolling-update":
-			body = topology.RenderRollout(m.topo.snap.Clusters[0], m.width, 0)
+			body = topology.RenderRollout(m.topo.snap.Clusters[0], m.topoW(), 0)
 		}
 	}
 	if body == nil {
-		body = topology.Render(m.topo.snap, m.width, 0)
+		body = topology.Render(m.topo.snap, m.topoW(), 0)
 	}
 	return append(head, body...)
 }

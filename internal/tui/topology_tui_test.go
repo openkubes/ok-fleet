@@ -29,7 +29,7 @@ func TestTopologyScreenWiring(t *testing.T) {
 		t.Fatalf("want 6 fixture scenarios, got %d", len(m.topo.scenarios))
 	}
 
-	out := strings.Join(m.topologyLines(), "\n")
+	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
 	for _, want := range []string{"FIXTURE PLAYBACK", "ok-infra"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("topology render missing %q\n%s", want, out)
@@ -37,7 +37,7 @@ func TestTopologyScreenWiring(t *testing.T) {
 	}
 	// Mono toggle must not panic and must still render.
 	m.topologyKey("c")
-	if len(m.topologyLines()) == 0 {
+	if len(m.topologyLines(m.width, m.panelHeight())) == 0 {
 		t.Fatal("mono render produced no lines")
 	}
 	m.topologyKey("c")
@@ -103,7 +103,7 @@ func TestTopologyLiveModeRendersFromSource(t *testing.T) {
 	if m.screen != topologyScreen || !m.topo.isLive {
 		t.Fatal("did not enter live mode")
 	}
-	out := strings.Join(m.topologyLines(), "\n")
+	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
 	if !strings.Contains(out, "LIVE") || strings.Contains(out, "FIXTURE PLAYBACK") {
 		t.Fatalf("expected LIVE banner, not fixture\n%s", out)
 	}
@@ -122,7 +122,7 @@ func TestTopologyLiveModeRendersFromSource(t *testing.T) {
 func TestTopologyLiveNoClustersShowsNotice(t *testing.T) {
 	m := &Model{width: 100, height: 28, dark: true}
 	m.enterLiveTopology(nil)
-	out := strings.Join(m.topologyLines(), "\n")
+	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
 	if !strings.Contains(out, "Connect a read-only cluster") {
 		t.Fatalf("no-cluster live should prompt to connect a read-only cluster\n%s", out)
 	}
@@ -139,10 +139,12 @@ func TestLaunchLiveTopologyNoTargetsFallsBack(t *testing.T) {
 	if m.topo == nil || !m.topo.isLive {
 		t.Fatal("did not enter live mode")
 	}
-	if m.topo.live != nil {
+	// Membership follows the fleet, so an empty set waits for connections; it
+	// must hold no LiveSource and contact no cluster while none are connected.
+	if set, ok := m.topo.live.(*liveSet); !ok || len(set.members) != 0 {
 		t.Fatal("expected no LiveSource when no clusters are connected")
 	}
-	out := strings.Join(m.topologyLines(), "\n")
+	out := strings.Join(m.topologyLines(m.width, m.panelHeight()), "\n")
 	if !strings.Contains(out, "Connect a read-only cluster") {
 		t.Fatalf("expected connect-a-cluster notice\n%s", out)
 	}

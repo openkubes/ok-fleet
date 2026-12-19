@@ -277,8 +277,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if o := m.operation; o != nil && msg%5 == 0 && (o.kind == clusterEvents || o.kind == describeObject) {
 			refresh = o.loadEvents()
 		}
-		if m.screen == topologyScreen && m.topo != nil && m.topo.playing {
-			m.topo.advance()
+		if m.screen == topologyScreen && m.topo != nil {
+			if m.topo.isLive {
+				m.syncLive() // follow connected-cluster membership
+			} else if m.topo.playing {
+				m.topo.advance()
+			}
 		}
 		return m, tea.Batch(clockTick(), m.schedule(), refresh)
 	case tea.KeyPressMsg:
@@ -564,6 +568,7 @@ func (m *Model) applyOpened(msg opened) tea.Cmd {
 		msg.session.Close()
 		return nil
 	}
+	m.syncLive()
 	if m.browser != nil && msg.entry.ID == m.activeID() {
 		return tea.Batch(m.loadResource(false), m.schedule())
 	}

@@ -17,6 +17,38 @@ type sidebarStatus struct {
 	badge    string
 	coverage app.Coverage
 	reasons  []string
+	link     link
+}
+
+// link is a target's connection state, shown separately from cluster health.
+type link struct {
+	glyph, label string
+	tone         resource.Condition
+}
+
+func (l link) connected() bool { return l.label == linkConnected }
+
+const linkConnected = "Connected"
+
+// reachable reports probe outcomes that prove an authenticated API round trip,
+// even when the answer itself is restricted or throttled.
+func reachable(s kube.State) bool {
+	switch s {
+	case kube.Responded, kube.Forbidden, kube.Throttled, kube.Missing:
+		return true
+	}
+	return false
+}
+
+func monitoredLink(s app.Status) link {
+	switch st := s.Latest.Summary.Connection.State; {
+	case st == "":
+		return link{"◌", "Connecting", resource.Pending}
+	case reachable(st):
+		return link{"●", linkConnected, resource.Healthy}
+	default:
+		return link{"×", string(st), resource.Failed}
+	}
 }
 
 func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
@@ -44,14 +76,20 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 			state = m.sidebarStatus(e, now)
 		}
 
-		glyph := conditionGlyph(state.tone)
-		switch {
-		case state.label == string(app.Unknown) && state.tone == resource.Pending:
-			glyph = "?"
-		case state.tone == resource.Neutral:
-			glyph = "–"
+		// Two explicit indicators: connection first, then health. Health is
+		// only claimed for a connected target; otherwise it reads "·".
+		health := m.muted("·")
+		if state.link.label == "" || state.link.connected() {
+			glyph := conditionGlyph(state.tone)
+			switch {
+			case state.label == string(app.Unknown) && state.tone == resource.Pending:
+				glyph = "?"
+			case state.tone == resource.Neutral:
+				glyph = "–"
+			}
+			health = m.conditionStyle(state.tone, glyph)
 		}
-		prefix += m.conditionStyle(state.tone, glyph) + " "
+		prefix += m.conditionStyle(state.link.tone, state.link.glyph) + health + " "
 		var badge string
 		if state.badge != "" {
 			badge = " " + m.muted(fit(state.badge, width-7))
@@ -70,10 +108,18 @@ func (m *Model) fleetSidebar(width, height int, now time.Time) []string {
 
 func (m *Model) sidebarStatus(e fleet.Entry, now time.Time) sidebarStatus {
 	if s, ok := m.monitor.Status(e.ID); ok {
-		return sidebarObservation(s, now)
+		state := sidebarObservation(s, now)
+		state.link = monitoredLink(s)
+		return state
 	}
 	label := m.unmonitoredStatus(e)
-	state := sidebarStatus{tone: resource.Neutral, label: label}
+	state := sidebarStatus{tone: resource.Neutral, label: label, link: link{"×", label, resource.Failed}}
+	switch label {
+	case "Not connected":
+		state.link = link{"○", label, resource.Neutral}
+	case "Connecting":
+		state.link = link{"◌", label, resource.Pending}
+	}
 	switch label {
 	case "Connecting":
 		state.tone, state.badge = resource.Pending, "Connecting"
@@ -136,12 +182,25 @@ func sidebarObservation(s app.Status, now time.Time) sidebarStatus {
 func (m *Model) sidebarDetails(state sidebarStatus, width int) []string {
 	const indent = "  "
 	space := width - len(indent)
+	var out []string
+	if state.link.label != "" {
+		out = append(out, indent+m.conditionStyle(state.link.tone, fit(state.link.label, space)))
+		if !state.link.connected() {
+			for _, reason := range state.reasons {
+				for _, line := range strings.Split(ansi.Wrap(safe(reason), space, ""), "\n") {
+					out = append(out, indent+m.muted(line))
+				}
+			}
+			return out
+		}
+	}
 	status := m.conditionStyle(state.tone, fit(state.label, space))
-	out := []string{indent + status}
+	out = append(out, indent+status)
+	last := len(out) - 1
 	if state.coverage != "" {
 		coverage := string(state.coverage)
 		if ansi.StringWidth(status)+3+len(coverage) <= space {
-			out[0] += m.muted(" · " + coverage)
+			out[last] += m.muted(" · " + coverage)
 		} else {
 			out = append(out, indent+m.muted(fit("Obs "+coverage, space)))
 		}

@@ -71,6 +71,10 @@ func (m *Model) identity() (target, scope, view string) {
 	target = safe(m.targetName(e))
 	scope, view = "cluster-wide", "Overview"
 	switch {
+	case m.screen == topologyScreen && m.topo != nil && m.topo.isLive:
+		view = "Live topology"
+	case m.screen == topologyScreen:
+		view = "Topology fixtures"
 	case m.screen == namespaces:
 		scope, view = scopeLabel(m.selectedScope()), "Namespaces"
 	case m.browser != nil:
@@ -99,6 +103,8 @@ func (m *Model) dashboardLines() []string {
 	now := m.now()
 	var body []string
 	switch {
+	case m.screen == topologyScreen:
+		body = m.topologyLines(bodyWidth, height)
 	case m.loading:
 		body = []string{"Discovering kubeconfig sources…"}
 	case m.failure != "":

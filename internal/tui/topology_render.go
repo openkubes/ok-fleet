@@ -41,12 +41,12 @@ func (m *Model) topoTheme() topoTheme {
 // medium, 1 on narrow, each card expanding to use the available width.
 func (m *Model) topoLayoutFor() topoLayout {
 	gap := 2
-	total := m.width/3 - gap
+	total := m.topoW()/3 - gap
 	if total < 30 {
-		total = (m.width - gap) / 2
+		total = (m.topoW() - gap) / 2
 	}
 	if total < 30 {
-		total = m.width
+		total = m.topoW()
 	}
 	if total > 48 {
 		total = 48
@@ -180,7 +180,7 @@ func (m *Model) renderFleet(snap topology.Snapshot, t topoTheme, L topoLayout) [
 	for _, c := range snap.Clusters {
 		cols = append(cols, m.clusterColumn(c, t, L))
 	}
-	out := joinColumns(cols, m.width, L.gap)
+	out := joinColumns(cols, m.topoW(), L.gap)
 	out = append(out, "", m.topoLegend(t))
 	return out
 }
@@ -189,7 +189,7 @@ func (m *Model) clusterColumn(c topology.ClusterView, t topoTheme, L topoLayout)
 	if len(c.Nodes) == 0 {
 		return m.statusCard(c, t, L)
 	}
-	header := fit(t.style("accent").Render(clusterDisplayName(c))+"  "+m.watchBadge(c, t), L.colTotal())
+	header := fit(t.style("accent").Render(safe(clusterDisplayName(c)))+"  "+m.watchBadge(c, t), L.colTotal())
 	blocks := []string{header}
 	for _, n := range c.Nodes {
 		blocks = append(blocks, m.nodeCard(n, t, L, ""))
@@ -340,7 +340,7 @@ func (m *Model) pendingCard(pods []topology.Pod, t topoTheme, L topoLayout) stri
 		if reason == "" {
 			reason = "Unschedulable"
 		}
-		lines = append(lines, t.style("pending").Render("○ ")+t.style("muted").Render(fit(p.Name+" · "+reason, L.text-2)))
+		lines = append(lines, t.style("pending").Render("○ ")+t.style("muted").Render(fit(safe(p.Name+" · "+reason), L.text-2)))
 	}
 	return m.card(strings.Join(lines, "\n"), t.pick("#d6a44a", "#8a6a2a"), L)
 }
@@ -353,14 +353,14 @@ func (m *Model) statusCard(c topology.ClusterView, t topoTheme, L topoLayout) st
 		role, border = "progressing", t.pick("#d6a44a", "#8a6a2a")
 	}
 	lines := []string{
-		t.style("accent").Render(fit(clusterDisplayName(c), 14)) + "  " + m.watchBadge(c, t),
+		t.style("accent").Render(fit(safe(clusterDisplayName(c)), 14)) + "  " + m.watchBadge(c, t),
 		t.style(role).Render(strings.ToLower(string(c.Watch))),
 	}
 	note := c.Note
 	if note == "" {
 		note = "no further detail"
 	}
-	for _, w := range wrapTo(note, L.text) {
+	for _, w := range wrapTo(safe(note), L.text) {
 		lines = append(lines, t.style("muted").Render(w))
 	}
 	return m.card(strings.Join(lines, "\n"), border, L)
@@ -390,7 +390,7 @@ func (m *Model) renderRollout(c topology.ClusterView, t topoTheme, L topoLayout)
 		for i, r := range w.Revisions {
 			cols = append(cols, m.revisionBox(r, byRev[r.Short], revColor(i), t, L))
 		}
-		out = append(out, joinColumns(cols, m.width, L.gap)...)
+		out = append(out, joinColumns(cols, m.topoW(), L.gap)...)
 		out = append(out, "")
 	}
 	for _, s := range c.Services {
@@ -428,7 +428,7 @@ func (m *Model) serviceConnector(s topology.Service, c topology.ClusterView, t t
 	cardWidth := L.box + 2
 	rowWidth := len(revs)*cardWidth + max(0, len(revs)-1)*L.gap
 	offset := 2 // fallback: left-aligned if the revision boxes wrapped
-	if len(revs) > 0 && rowWidth <= m.width {
+	if len(revs) > 0 && rowWidth <= m.topoW() {
 		offset = activeIdx*(cardWidth+L.gap) + 2
 	}
 	pad := strings.Repeat(" ", offset)
@@ -498,7 +498,7 @@ func (m *Model) renderDrain(c topology.ClusterView, t topoTheme, L topoLayout) [
 		}
 		cols = append(cols, m.nodeCard(n, t, L, tag))
 	}
-	out := joinColumns(cols, m.width, L.gap)
+	out := joinColumns(cols, m.topoW(), L.gap)
 	if len(c.Unscheduled) > 0 {
 		out = append(out, "")
 		for _, p := range c.Unscheduled {
