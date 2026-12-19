@@ -1,7 +1,8 @@
 # OK Fleet v1.0.1 — KubeVirt VM visibility
 
-Status: implemented on `run-8/kubevirt-vms` (from `main` `9445668`); not merged,
-signed or published. v1.0.0 stays frozen. Multi-Pod live logs remain v1.1.0.
+Status: accepted and frozen at `e331bef` on `run-8/kubevirt-vms` (from `main`
+`9445668`); release baseline `2c9464e`. Not merged, signed or published. v1.0.0
+stays frozen. Multi-Pod live logs remain v1.1.0. See `STATUS.md`.
 
 ## What it adds
 
@@ -96,5 +97,4 @@ at 40–300 columns, navigation, details, table sort/filter/columns, deleted,
 created and migrated VMs, commands and titles (`internal/tui/vm_view_test.go`).
 All v1.0.0 tests unchanged and green.
 
-Live: read-only acceptance on ok-infra only after the owner approves the RBAC
-manifest and provisioning. No VM or workload is mutated.
+Live: read-only acceptance on ok-infra passed — see `02-LIVE-ACCEPTANCE.md`.

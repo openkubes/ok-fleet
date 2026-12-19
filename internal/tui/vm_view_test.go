@@ -315,12 +315,12 @@ func TestVMDetailsExplainRestrictedAndMissingMetrics(t *testing.T) {
 }
 
 func TestVMCommandsAndTitles(t *testing.T) {
-	m := New(t.Context(), app.New(fleet.Inputs{}), "OK Fleet")
+	m := New(t.Context(), app.New(fleet.Inputs{}), "OpenKubes OK Fleet")
 	t.Cleanup(m.Close)
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	for _, c := range []struct{ cmd, title string }{{":vm-topology", "VM Topology"}, {":vms", "Virtual Machines"}, {":vm", "Virtual Machines"}} {
 		view := runCommand(t, m, c.cmd)
-		if m.screen != topologyScreen || m.topo == nil || !m.topo.vm || !strings.Contains(view, "OK Fleet  |  "+c.title) {
+		if m.screen != topologyScreen || m.topo == nil || !m.topo.vm || !strings.Contains(view, "OpenKubes OK Fleet  |  "+c.title) {
 			t.Fatalf("%s: wrong view\n%s", c.cmd, view)
 		}
 		if !strings.Contains(view, "No connected clusters") {

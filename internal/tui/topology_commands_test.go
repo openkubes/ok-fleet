@@ -25,7 +25,7 @@ func runCommand(t *testing.T, m *Model, cmd string) string {
 // Live Topology and the Topology Demo are distinct commands with distinct
 // titles; live never shows simulated data, and switching releases the other.
 func TestTopologyCommandsSeparateLiveFromDemo(t *testing.T) {
-	m := New(t.Context(), app.New(fleet.Inputs{}), "OK Fleet")
+	m := New(t.Context(), app.New(fleet.Inputs{}), "OpenKubes OK Fleet")
 	t.Cleanup(m.Close)
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 
@@ -34,7 +34,7 @@ func TestTopologyCommandsSeparateLiveFromDemo(t *testing.T) {
 		if m.screen != topologyScreen || m.topo == nil || !m.topo.isLive {
 			t.Fatalf("%s did not open Live Topology", cmd)
 		}
-		if !strings.Contains(view, "OK Fleet  |  Live Topology") {
+		if !strings.Contains(view, "OpenKubes OK Fleet  |  Live Topology") {
 			t.Fatalf("%s: wrong title\n%s", cmd, view)
 		}
 		// No clusters connected: a notice, never a silent fallback to simulation.
@@ -50,7 +50,7 @@ func TestTopologyCommandsSeparateLiveFromDemo(t *testing.T) {
 		if m.screen != topologyScreen || m.topo == nil || m.topo.isLive || m.topo.live != nil {
 			t.Fatalf("%s did not open the Topology Demo", cmd)
 		}
-		if !strings.Contains(view, "OK Fleet  |  Topology Demo") || !strings.Contains(view, "DEMO — Simulation") ||
+		if !strings.Contains(view, "OpenKubes OK Fleet  |  Topology Demo") || !strings.Contains(view, "DEMO — Simulation") ||
 			strings.Contains(view, "FIXTURE") || strings.Contains(view, "Fixture") {
 			t.Fatalf("%s: demo must be labelled as a simulation\n%s", cmd, view)
 		}

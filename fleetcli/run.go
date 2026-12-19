@@ -107,7 +107,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 		paths.Files = defaultSources()
 		preferShell = os.Getenv("KUBECONFIG") != ""
 	}
-	model := tui.New(ctx, app.NewWithConfig(paths, store, *configPath != "", preferShell), productName)
+	model := tui.New(ctx, app.NewWithConfig(paths, store, *configPath != "", preferShell), headerBrand(productName))
 	model.SetNearLimit(*nearLimit)
 	model.SetLogTail(*logTail)
 	model.SetUtilizationThresholds(*warn, *critical)
@@ -139,3 +139,7 @@ func asciiLocale() bool {
 	}
 	return false
 }
+
+// headerBrand is the global TUI header brand. Only the header carries the
+// organisation name; the product name, CLI help line and tagline stay as given.
+func headerBrand(productName string) string { return "OpenKubes " + productName }
