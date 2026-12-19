@@ -82,31 +82,32 @@ refusal fallbacks are **not** enabled (owner: no automatic fallback).
 The SDK adds 16 modules to the `ok2` binary (anthropic-sdk-go, tidwall
 gjson/sjson/match/pretty, OpenTelemetry otel/metric/trace/auto-sdk, invopop
 jsonschema, buger/jsonparser, pb33f/ordered-map, bahlo/generic-list-go,
-standard-webhooks, go-logr/stdr, go.yaml.in/yaml/v4 **v4.0.0-rc.2**); the darwin/arm64
+standard-webhooks, go-logr/stdr, go.yaml.in/yaml/v4); the darwin/arm64
 binary grows from about 25 MB to 34 MB. `go.opentelemetry.io/otel` is raised from
 v1.33.0 to **v1.47.0** (released 2026-10-02) to clear GO-2026-6975 (present in
-v1.33.0, not called); `govulncheck -mode=binary` (v1.11.0) then reports no
-vulnerabilities. Release work for v1.2.0 must refresh the third-party notices,
+v1.33.0, not called). `go.yaml.in/yaml/v4` (pulled in by
+`pb33f/ordered-map` via the SDK; MIT/Apache-2.0) is raised from the pre-release
+v4.0.0-rc.2 to the stable **v4.0.0** (2026-11-04). Full source and binary
+vulnerability qualification: see `02-LIVE-ACCEPTANCE.md`. Release work for v1.2.0 must refresh the third-party notices,
 license inventory and SBOM expectations.
 
-## `:shell` — assessment (not implemented)
+## Operator shell (`!` or `:shell`)
 
-A `:shell` command can suspend the TUI, run the operator's interactive shell and
-restore the previous view on exit with bubbletea's `tea.ExecProcess` (v2.4.1):
-the model state is untouched, so the same screen returns; the live sources keep
-observing in the background (read-only, bounded) and catch up on return.
+`!` (from any view, outside text input) or `:shell` asks for confirmation, then
+suspends the TUI with Bubble Tea's `tea.ExecProcess`, runs the operator's own
+shell in this terminal (`$SHELL` if it is an absolute path to an executable,
+else `/bin/sh`; no arguments; the operator's environment plus
+`OK2_OPERATOR_SHELL=1` so a prompt can show it) and restores the same view and
+selection on exit, with a "Back in OK Fleet (read-only)" notice.
 
-- **Separation:** a TUI-only command typed by the operator; not reachable from
-  the observation engine (no exec there), the diagnostics package (pure
-  functions) or the AI package (no tools, no exec, answers are text). Copied
-  next steps can be pasted into that shell — execution stays a deliberate
-  operator action.
-- **Shell:** `$SHELL` if it is an absolute path to an executable, else
-  `/bin/sh`; no arguments; current working directory; the operator's own
-  environment (which already held any API key). Not on native Windows (WSL2
-  works).
-- **Effort:** about half a session with a test using a stub command; recommended
-  as a small Run 10 addition once approved.
+- The confirmation states that this is a local operator session **outside OK
+  Fleet's read-only protection**: commands run there act with the operator's own
+  credentials and are not checked by OK Fleet.
+- OK Fleet types nothing into the shell, runs nothing in it and adds no
+  credentials. The observation engine, the diagnostics and the AI have no path
+  to it (no exec there; AI answers are text). Next steps copied with `1`–`9` can
+  be pasted by the operator — a deliberate action.
+- Not on native Windows (WSL2 works).
 
 ## Qualification (offline)
 
@@ -120,7 +121,10 @@ thinking, effort, no fallbacks — refusal and HTTP errors without key leakage),
 `internal/tui/diagnose_view_test.go` (table and coverage, details, copy, preview
 before send, cancel, exactly the previewed bundle sent, revealed answer,
 unknown citations, stale answers ignored, failures shown without fallback,
-command, title, branding), `fleetcli/run_test.go` (flag validation). All earlier
+command, title, branding), `internal/tui/shell_test.go` (confirmation, cancel,
+exact command and environment, same view on return, error notice, `!` is text
+while filtering, `$SHELL` fallback, palette), `fleetcli/run_test.go` (flag
+validation). All earlier
 tests unchanged.
 
 ## Incident during development (2026-12-19)
@@ -132,3 +136,8 @@ read-only viewer: its request policy admits only GET reads, so any cluster
 contact was read-only; it rendered nothing (no terminal) and wrote no files —
 `~/.config/ok2/config.yaml` and `~/.local/bin/ok2` were verified unchanged and no
 process remained. No infrastructure or workload was affected.
+
+Owner direction: automated runs of `ok2` use only an isolated fleet
+configuration with `autoConnect: false` and an isolated (empty) `KUBECONFIG`;
+clusters are connected explicitly by the test. The acceptance driver refuses to
+start otherwise.

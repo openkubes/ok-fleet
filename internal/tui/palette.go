@@ -30,6 +30,7 @@ func (m *Model) commands() []command {
 		{key: "gpus", aliases: []string{"gpu"}, name: "GPUs (NVIDIA, HAMi; connected clusters, read-only)", run: func() tea.Cmd { return m.launchGPUs(true) }},
 		{key: "gpu-topology", name: "GPU Topology (hosts, GPUs and their workloads, read-only)", run: func() tea.Cmd { return m.launchGPUs(false) }},
 		{key: "diagnose", aliases: []string{"diag"}, name: "Diagnostics (evidence-based findings; optional AI explanation)", run: m.launchDiagnose},
+		{key: "shell", name: "Operator shell (local, outside the read-only boundary)", run: m.openShellConfirm},
 		{key: "demo", aliases: []string{"topology-demo"}, name: "Topology Demo (simulation, no cluster needed)", run: m.enterTopology},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0

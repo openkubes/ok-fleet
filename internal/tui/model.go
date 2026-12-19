@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -67,6 +68,9 @@ type Model struct {
 	aiProvider        ai.Provider
 	aiShare           ai.Level
 	aiSeq             int // AI request counter for the whole session
+	shellConfirm      bool
+	shellNote         string
+	runShell          func(*exec.Cmd) tea.Cmd // test seam; nil runs tea.ExecProcess
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool
@@ -210,6 +214,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case aiAnswerMsg:
 		m.applyAIAnswer(msg)
+	case shellDoneMsg:
+		m.applyShellDone(msg)
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 		m.styleSearch(&m.filter)
@@ -307,6 +313,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if k == "ctrl+c" {
 		return tea.Quit
 	}
+	if m.shellConfirm {
+		return m.shellKey(k)
+	}
+	m.shellNote = ""
 	if m.screen == explorer && m.filter.Focused() {
 		switch k {
 		case "esc":
@@ -331,6 +341,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.screen == topologyScreen && m.topo != nil && m.topo.filtering {
 		return m.topologyKey(k) // typing a filter: q is a letter, not Quit
+	}
+	if k == "!" && !m.filter.Focused() && (m.browser == nil || !m.browser.filter.Focused()) {
+		return m.openShellConfirm()
 	}
 	if k == "q" {
 		return tea.Quit

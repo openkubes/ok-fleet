@@ -184,6 +184,8 @@ Run `:diagnose` for evidence-based findings across the connected fleet: nodes, w
 
 An AI explanation is optional and off by default: `--ai-provider ollama --ai-model MODEL` (loopback only; reach an in-cluster Ollama through a port-forward) or `--ai-provider anthropic` (API key from `ANTHROPIC_API_KEY` or `--ai-key-env`). Press `a` on a finding to preview exactly what would be sent — by default with pseudonymized names (`--ai-share findings`); nothing is sent until you press Enter. Answers are marked unverified and checked for their evidence citations. [Design and data boundaries](docs/run-10/01-DIAGNOSTICS.md)
 
+Press `!` (or run `:shell`) to open your local shell in the same terminal after a confirmation; exit it to return to the same view. That shell is a local operator session outside OK Fleet's read-only protection: commands you run there use your own credentials.
+
 ## Topology Demo
 
 Run `:demo` to explore OK Fleet's topology without a Kubernetes cluster. Six simulated scenarios cover a healthy two-cluster fleet, a blue-green switch, a rolling update, a node drain, a restricted cluster and an event timeline. The view is labelled **DEMO — Simulation** and never contacts a cluster.
