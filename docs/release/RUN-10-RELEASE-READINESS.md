@@ -2,7 +2,10 @@
 
 **OK Fleet · CLI `ok2` · v1.2.0 · Apache-2.0 · header "OpenKubes OK Fleet"**
 
-Status: **ready for owner authorization; not released.** v1.2.0 contains Run 8
+Status: **technical release qualification accepted by the owner (2026-12-20); not
+released.** Confirmed sequence: **v1.0.0 → v1.0.1 → v1.2.0**. Documented
+qualification gaps stay open: simulated GPU telemetry and Anthropic fake-server
+tests are not live qualification. v1.2.0 contains Run 8
 (KubeVirt VM visibility), Run 9 (NVIDIA GPU and HAMi visibility) and Run 10
 (`:diagnose` with optional AI explanation, operator shell). v1.0.0 (`77f067aa`)
 and v1.0.1 (`8c7b300`, PR #9, `release/v1.0.1`) stay frozen and pending. Merge
@@ -73,8 +76,9 @@ correlation had no live trigger; AI answer quality is model-dependent
 ## 6. Owner actions (in order, each only on explicit authorization)
 
 1. Complete v1.0.0, then v1.0.1 (PR #9, `release/v1.0.1`).
-2. Decide whether v1.1.0 (frozen Run 9, `667e5ec`) is released on its own or
-   superseded by v1.2.0, which contains it.
+2. ~~Decide on v1.1.0~~ — **owner decision 2026-12-20: v1.1.0 (frozen Run 9,
+   `667e5ec`) is superseded by v1.2.0 and not published separately**; its branch
+   and qualification evidence are preserved.
 3. Integration PR for `run-10/ai-diagnostics`; merge `release/v1.2.0`.
 4. Dispatch `ok2 release (gated)`: `app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a`,
    `tooling_sha=<merge commit>`, then the macOS signing, `authorize_signing`,
