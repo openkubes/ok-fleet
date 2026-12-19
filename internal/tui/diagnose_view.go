@@ -46,6 +46,7 @@ type aiState struct {
 	err     string
 	seq     int
 	copied  string
+	at      time.Time // when the evidence snapshot was sent
 }
 
 type aiAnswerMsg struct {
@@ -254,10 +255,15 @@ func (m *Model) diagDetailLines() []string {
 	width := m.topoW()
 	head := t.style("accent").Render("FINDING")
 	f, report, ok := m.findFinding(m.topo.sel)
-	if !ok {
-		return []string{head, "", t.style("muted").Render("This finding no longer holds in the current observations. Esc returns.")}
-	}
 	a := &m.topo.ai
+	if !ok {
+		out := []string{head, "", t.style("muted").Render("This finding no longer holds in the current observations. Esc returns.")}
+		if a.stage == aiDone && a.key == m.topo.sel { // keep the analysis and its original evidence
+			out = append(out, "", t.style("accent").Render("AI interpretation")+t.style("muted").Render("  unverified · recommendations only"))
+			out = append(out, m.aiAnswerLines(false, width)...)
+		}
+		return out
+	}
 	if a.stage == aiPreview && a.key == m.topo.sel {
 		lines := []string{t.style("accent").Render("SEND TO AI?") + t.style("muted").Render("  exactly this payload, nothing else"), "",
 			fit(safe(fmt.Sprintf("Destination  %s", m.aiProvider.Destination())), width),
@@ -319,18 +325,49 @@ func (m *Model) diagDetailLines() []string {
 	case a.stage == aiFailed:
 		out = append(out, t.style("failed").Render(fit(safe(a.err), width)))
 	case a.stage == aiDone:
-		if len(a.unknown) > 0 {
-			out = append(out, t.style("failed").Render(fit(safe("cites evidence that does not exist: "+strings.Join(a.unknown, ", ")+" — treat with care"), width)))
-		}
-		if !a.cites {
-			out = append(out, t.style("pending").Render("cites no evidence — treat as unsupported"))
-		}
-		out = append(out, m.renderMarkdown(a.answer, width)...)
-		out = append(out, "", t.style("muted").Render("Evidence as sent (the IDs the answer cites):"))
-		for _, bf := range a.bundle.Findings {
-			for _, e := range bf.Evidence {
-				out = append(out, t.style("muted").Render(fit(safe(fmt.Sprintf("  %s  %s = %s  (%s)", e.ID, e.Key, e.Value, a.names.Reveal(e.Subject))), width)))
+		current, _ := ai.Build(diagnose.Report{Findings: []diagnose.Finding{f}}, nil, m.aiShare)
+		out = append(out, m.aiAnswerLines(sameEvidence(a.bundle, current), width)...)
+	}
+	return out
+}
+
+// sameEvidence compares the evidence of the analysed finding with its current
+// evidence by subject, key and value (IDs are renumbered on refresh).
+func sameEvidence(sent, now ai.Bundle) bool {
+	facts := func(b ai.Bundle) []string {
+		var out []string
+		for _, f := range b.Findings {
+			out = append(out, f.Rule+"|"+f.Subject)
+			for _, e := range f.Evidence {
+				out = append(out, e.Subject+"|"+e.Key+"|"+e.Value+"|"+e.State)
 			}
+		}
+		return out
+	}
+	return slices.Equal(facts(sent), facts(now))
+}
+
+// aiAnswerLines renders a finished analysis: when it was made, whether the
+// evidence has changed since, the answer, and the evidence exactly as sent.
+// A changed finding is never re-sent automatically.
+func (m *Model) aiAnswerLines(unchanged bool, width int) []string {
+	t := m.topoTheme()
+	a := &m.topo.ai
+	out := []string{t.style("muted").Render("analysed at " + a.at.Format("15:04:05") + " — evidence snapshot kept below")}
+	if !unchanged {
+		out = append(out, t.style("pending").Render(fit("Evidence changed since analysis — refresh recommended. (a previews a new analysis)", width)))
+	}
+	if len(a.unknown) > 0 {
+		out = append(out, t.style("failed").Render(fit(safe("cites evidence that does not exist: "+strings.Join(a.unknown, ", ")+" — treat with care"), width)))
+	}
+	if !a.cites {
+		out = append(out, t.style("pending").Render("cites no evidence — treat as unsupported"))
+	}
+	out = append(out, m.renderMarkdown(a.answer, width)...)
+	out = append(out, "", t.style("muted").Render("Evidence as sent (the IDs the answer cites):"))
+	for _, bf := range a.bundle.Findings {
+		for _, e := range bf.Evidence {
+			out = append(out, t.style("muted").Render(fit(safe(fmt.Sprintf("  %s  %s = %s  (%s)", e.ID, e.Key, e.Value, a.names.Reveal(e.Subject))), width)))
 		}
 	}
 	return out
@@ -347,7 +384,7 @@ func (m *Model) diagDetailKey(k string) tea.Cmd {
 				return nil
 			}
 			m.aiSeq++ // never resets, so a late answer can never match another request
-			a.stage, a.seq = aiWaiting, m.aiSeq
+			a.stage, a.seq, a.at = aiWaiting, m.aiSeq, m.clock()
 			m.scroll = 0
 			return m.askAI(a.seq, a.bundle)
 		case "esc":

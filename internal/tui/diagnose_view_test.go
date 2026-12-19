@@ -3,8 +3,10 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -233,5 +235,60 @@ func TestPayloadCarriesOnlyTheFindingsClusterCoverageAndTheDiagnosticsFooter(t *
 	b := m.topo.ai.bundle
 	if len(b.Findings) != 1 || b.Findings[0].Rule != "vm-not-running" || len(b.Coverage) != 0 {
 		t.Fatalf("the infra finding must not carry the tenant cluster's coverage gap: %+v", b)
+	}
+}
+
+// Live observation (owner, ea8209b): while the AI analysed two failing Vault
+// Pods, the finding changed to one. The analysis keeps its evidence snapshot,
+// shows when it was made, flags the change and never re-sends on its own.
+func TestChangedEvidenceAfterAnalysisIsFlaggedWithoutResending(t *testing.T) {
+	vault := func(n int) topology.Snapshot {
+		snap := diagFleet()
+		c := &snap.Clusters[1]
+		c.Nodes[1].Pods = nil
+		for i := range n {
+			c.Nodes[1].Pods = append(c.Nodes[1].Pods, topology.Pod{UID: fmt.Sprint("v", i), Name: fmt.Sprint("vault-", i), Namespace: "vault",
+				OwnerKind: "StatefulSet", OwnerName: "vault", Phase: topology.PhaseRunning, Reason: "CrashLoopBackOff"})
+		}
+		return snap
+	}
+	p := &fakeAI{answer: "## Observed\nTwo Pods fail [E3]."}
+	m := &Model{width: 200, height: 60, dark: true}
+	m.SetAI(p, ai.Findings)
+	src := topology.NewFixtureSource(topology.Scenario{Name: "vault", Frames: []topology.Snapshot{vault(2), vault(1), vault(0)}})
+	m.enterLiveTopology(src)
+	m.topo.diag, m.topo.table = true, true
+	m.syncLive()
+	at := time.Date(2026, 12, 20, 10, 11, 12, 0, time.Local)
+	m.now = func() time.Time { return at }
+	for !strings.HasPrefix(m.topo.sel.name, "pod-failing|") {
+		m.topologyKey("down")
+	}
+	m.topologyKey("enter")
+	m.topologyKey("a")
+	m.Update(m.topologyKey("enter")())
+	d := plain(m, 200, 200)
+	if !strings.Contains(d, "analysed at 10:11:12") || strings.Contains(d, "Evidence changed since analysis") {
+		t.Fatalf("unchanged evidence: no indicator\n%s", d)
+	}
+
+	src.Advance() // two failing Pods become one
+	m.syncLive()
+	d = plain(m, 200, 200)
+	for _, want := range []string{"Evidence changed since analysis — refresh recommended.", "analysed at 10:11:12",
+		"failing Pods = 1", "Evidence as sent", "failing Pods = 2", "Two Pods fail"} {
+		if !strings.Contains(d, want) {
+			t.Fatalf("changed evidence: missing %q\n%s", want, d)
+		}
+	}
+	if len(p.sent) != 1 || m.topo.ai.stage != aiDone {
+		t.Fatal("a change must never re-send to the AI")
+	}
+
+	src.Advance() // the finding disappears altogether
+	m.syncLive()
+	d = plain(m, 200, 200)
+	if !strings.Contains(d, "no longer holds") || !strings.Contains(d, "Evidence changed since analysis") || !strings.Contains(d, "failing Pods = 2") || len(p.sent) != 1 {
+		t.Fatalf("vanished finding keeps the analysis and its snapshot\n%s", d)
 	}
 }

@@ -63,6 +63,11 @@ values never raise findings.
   observed object with explicit `--kubeconfig`, `--context` and `-n`; for host
   pressure also `get pods -A -o wide --field-selector spec.nodeName=<node>`.
   Nothing is executed; AI text is never turned into a command.
+- **Evidence snapshot:** an analysis shows when it was made ("analysed at
+  HH:MM:SS") and keeps the evidence exactly as sent. When the finding's current
+  evidence differs from that snapshot (subject, key, value, freshness) or the
+  finding no longer holds, it shows "Evidence changed since analysis — refresh
+  recommended."; nothing is re-sent automatically — `a` previews a new analysis.
 - **Summary** column uses the remaining width and wraps onto a second line.
 - `gpu-exhausted` is renamed **`gpu-fully-allocated`**: allocation is a
   scheduling fact, not utilization or a failure.
