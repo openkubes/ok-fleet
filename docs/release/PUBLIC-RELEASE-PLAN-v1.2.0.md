@@ -64,9 +64,9 @@ pipeline and a new reproducibility proof for little benefit).
 
 - License Apache-2.0 (`LICENSE`), `NOTICE`, `THIRD-PARTY-NOTICES.md` (74
   modules, all Apache-2.0/MIT/BSD) ship in every archive and package.
-- **Decision needed:** copyright holder and package maintainer/vendor. Today:
-  "Clouds Sky GmbH" with `info@cloudssky.com` (NOTICE, nfpm, formula). The Apple
-  plan named Kubernauts GmbH; without Apple only this one choice is needed.
+- **Decided (owner, 2026-12-20):** publisher, copyright holder and package
+  maintainer/vendor **Kubernauts GmbH** (copyright confirmed by the owner); no
+  contact e-mail is published in package metadata.
 - Publisher: the GitHub organization `openkubes`; the signature identity is the
   release workflow on `main` (no personal key or identity).
 - Going public publishes the full history: 120 commits on 18 branches, scanned
