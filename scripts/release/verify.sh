@@ -18,6 +18,21 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
     SHA256SUMS
 log "cosign signature OK"
 
-if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS
-else shasum -a 256 -c SHA256SUMS; fi
-log "all artifact checksums OK"
+# Verify every listed artifact that is present, either at its manifest path
+# (archives/..., a full release directory) or under its file name (a flat
+# GitHub Release download). Any mismatch fails; finding none fails.
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | awk '{ print $1 }'
+    else shasum -a 256 < "$1" | awk '{ print $1 }'; fi
+}
+verified=0
+while read -r want path; do
+    f=$path
+    [ -f "$f" ] || f=${path##*/}
+    [ -f "$f" ] || continue
+    [ "$(sha256 "$f")" = "$want" ] || die "CHECKSUM MISMATCH: $f"
+    log "OK $f"
+    verified=$((verified + 1))
+done < SHA256SUMS
+[ "$verified" -gt 0 ] || die "no artifact listed in SHA256SUMS found in $REL"
+log "$verified artifact checksum(s) OK against the signed manifest"

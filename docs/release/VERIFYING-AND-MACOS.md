@@ -18,12 +18,18 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS
-shasum -a 256 -c SHA256SUMS --ignore-missing     # Linux: sha256sum -c --ignore-missing
-gh attestation verify ok2-v1.2.0-linux-amd64.tar.gz -R openkubes/ok-fleet   # optional
+f=ok2-v1.2.0-linux-amd64.tar.gz    # the file you downloaded (packages: packages/<file>)
+grep -qx "$(shasum -a 256 "$f" | cut -d' ' -f1)  archives/$f" SHA256SUMS \
+  && echo "checksum OK" || echo "CHECKSUM MISMATCH - do not install"
+gh attestation verify "$f" -R openkubes/ok-fleet   # optional
 ```
 
-`scripts/release/verify.sh <download-dir>` runs the first two checks. The
-installer does both automatically and refuses to install on any mismatch.
+`SHA256SUMS` names files by their place in the release (`archives/`,
+`packages/`, `sbom/`, `bin/`); release-page downloads are flat.
+`scripts/release/verify.sh <download-dir>` checks the signature and every
+listed file present in the directory (flat or not), fails on any mismatch and
+fails if none is found. The installer does both checks automatically and
+refuses to install on any mismatch.
 
 The binaries are reproducible: building tag `v1.2.0`'s application baseline with
 Go 1.27.5, `-trimpath -buildvcs=true`, `CGO_ENABLED=0`, `GOAMD64=v1`,

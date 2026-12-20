@@ -216,6 +216,20 @@ if inst >/dev/null 2>&1 || [ -e "$IR/home/bin/ok2" ]; then bad "installer: archi
 grep -q 'FAIL tarball-missing' "$REL/install-qualify.sh" && ! grep -q 'if \[ -f "\$archive" \]; then' "$REL/install-qualify.sh" \
   && ok "install-qualify: missing tarball fails instead of skipping" || bad "install-qualify: tarball step can be skipped"
 
+# verify.sh accepts a flat GitHub Release download and fails closed
+VR="$TMP/vr"; mkdir -p "$VR/stub" "$VR/flat"; printf '#!/bin/sh\nexit 0\n' > "$VR/stub/cosign"; chmod +x "$VR/stub/cosign"
+printf 'archive' > "$VR/flat/ok2-v9.9.9-linux-amd64.tar.gz"; printf 'pkg' > "$VR/flat/ok-fleet_9.9.9_amd64.deb"
+for f in ok2-v9.9.9-linux-amd64.tar.gz ok-fleet_9.9.9_amd64.deb; do
+  h=$( { sha256sum "$VR/flat/$f" 2>/dev/null || shasum -a 256 "$VR/flat/$f"; } | cut -d' ' -f1)
+  case $f in ok2-*) d=archives ;; *) d=packages ;; esac
+  printf '%s  %s/%s\n' "$h" "$d" "$f"; done > "$VR/flat/SHA256SUMS"
+printf '%064d  bin/linux-amd64/ok2\n' 0 >> "$VR/flat/SHA256SUMS"; : > "$VR/flat/SHA256SUMS.sigstore.json"
+expect_ok   "verify.sh: flat release download verifies"   env PATH="$VR/stub:$PATH" sh "$REL/verify.sh" "$VR/flat"
+printf 'X' >> "$VR/flat/ok-fleet_9.9.9_amd64.deb"
+expect_fail "verify.sh: tampered flat download fails"     env PATH="$VR/stub:$PATH" sh "$REL/verify.sh" "$VR/flat"
+mkdir -p "$VR/empty"; cp "$VR/flat/SHA256SUMS" "$VR/flat/SHA256SUMS.sigstore.json" "$VR/empty/"
+expect_fail "verify.sh: no listed artifact present fails" env PATH="$VR/stub:$PATH" sh "$REL/verify.sh" "$VR/empty"
+
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
