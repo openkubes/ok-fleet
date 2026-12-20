@@ -34,10 +34,16 @@ smoke() {  # smoke <ok2-path> <label>
 
 : > "$EV/result.txt"
 
-# 1) Tarball rootless install.
-archive="$REL/archives/ok2-$(cat "$REL/VERSION" 2>/dev/null || echo UNSET)-$PLATFORM.tar.gz"
-if [ -f "$archive" ]; then
-    d=$(mktemp -d); tar -xzf "$archive" -C "$d"
+# 1) Tarball rootless install. Never skipped: the release directory must hold
+# exactly one archive for this platform (named by VERSION when present, as in a
+# local qualification; CI candidates carry no VERSION file).
+if [ -f "$REL/VERSION" ]; then pattern="ok2-$(cat "$REL/VERSION")-$PLATFORM.tar.gz"
+else pattern="ok2-v*-$PLATFORM.tar.gz"; fi
+archives=$(find "$REL/archives" -name "$pattern" 2>/dev/null)
+if [ -z "$archives" ] || [ "$(printf '%s\n' "$archives" | wc -l)" -ne 1 ]; then
+    echo "FAIL tarball-missing (need exactly one archives/$pattern in $REL)" | tee -a "$EV/result.txt"
+else
+    d=$(mktemp -d); tar -xzf "$archives" -C "$d"
     smoke "$(find "$d" -type f -name ok2 | head -1)" "tarball-install"
     rm -rf "$d"
 fi

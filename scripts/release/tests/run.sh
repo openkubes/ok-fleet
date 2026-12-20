@@ -212,6 +212,10 @@ if inst >/dev/null 2>&1 || [ -e "$IR/home/bin/ok2" ]; then bad "installer: tampe
 rm -rf "$IR/home"; mkdir -p "$IR/home"; printf '%064d  archives/other.tar.gz\n' 0 > "$IR/rel/v9.9.9/SHA256SUMS"
 if inst >/dev/null 2>&1 || [ -e "$IR/home/bin/ok2" ]; then bad "installer: archive without manifest entry was installed"; else ok "installer: archive without manifest entry refused"; fi
 
+# install-qualify never skips the tarball step (missing VERSION / archive -> FAIL)
+grep -q 'FAIL tarball-missing' "$REL/install-qualify.sh" && ! grep -q 'if \[ -f "\$archive" \]; then' "$REL/install-qualify.sh" \
+  && ok "install-qualify: missing tarball fails instead of skipping" || bad "install-qualify: tarball step can be skipped"
+
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
