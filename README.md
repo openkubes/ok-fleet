@@ -33,8 +33,11 @@ Prebuilt, reproducible `ok2` v1.2.0 binaries — no build from source needed. Ev
 
 ```sh
 brew tap openkubes/tap
+brew trust openkubes/tap    # Homebrew 7 and later: allow formulae from this tap
 brew install ok-fleet
 ```
+
+Homebrew 7 refuses formulae from a third-party tap until you trust it ("untrusted tap"); `brew trust openkubes/tap` records that for this tap only (`brew untrust openkubes/tap` reverts it). Older Homebrew versions skip this step.
 
 **Installer** (macOS, Linux, WSL2) — needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/); verifies the signature and checksum, installs rootless into `~/.local/bin`:
 
@@ -68,6 +71,8 @@ ok2                                     # opens with your current kubeconfig con
 ok2 config init                         # optional: a persistent fleet of clusters
 ok2 config add --auto-connect prod ~/.kube/prod.yaml
 ```
+
+**Troubleshooting:** if `ok2` still runs a different build after installing, an earlier `ok2` (for example `~/.local/bin/ok2` from the installer, or a self-built binary) comes first on your `PATH`. `which -a ok2` lists every copy in order; remove the one you no longer want, or put the directory you want first (for Homebrew: `$(brew --prefix)/bin`), then run `hash -r`. `ok2 --help` must come from the copy you expect.
 
 In the terminal: `o` fleet overview · `:topology` · `:vms` · `:gpus` · `:diagnose` · `!` operator shell · `?` help · `q` quit. OpenKubes Fleet only reads your clusters.
 

@@ -12,7 +12,7 @@
 # the CLI command is "ok2" (resolves the crowded "okf" binary-name collision);
 # the distribution/package handle is "ok-fleet" (tap openkubes/tap/ok-fleet).
 class OkFleet < Formula
-  desc "Terminal interface for Kubernetes fleets — One Terminal. Any Cluster."
+  desc "Terminal interface for Kubernetes fleets: one terminal, any cluster"
   homepage "https://github.com/openkubes/ok-fleet"
   version "APPROVED_TAG"
   license "Apache-2.0"
@@ -46,7 +46,7 @@ class OkFleet < Formula
 
   def caveats
     "OK Fleet is standalone and needs no OpenKubes Runtime. It reads your " \
-    "existing kubeconfig read-only. Run: ok2 --help"
+      "existing kubeconfig read-only. Run: ok2 --help"
   end
 
   test do
