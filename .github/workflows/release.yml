@@ -40,8 +40,8 @@ permissions:
   contents: read
 
 env:
-  OK2_RELEASE_TAG: "v1.0.0"   # owner-approved first public release
-  OK2_APP_BASELINE: "77f067aa5038e10f98cae4c89ec156f823bd40cb"
+  OK2_RELEASE_TAG: "v1.2.0"   # owner-approved: GPU visibility and AI-assisted diagnostics
+  OK2_APP_BASELINE: "ddef0c14c41fad519da58652c9e970a7da38b04a"
   OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
   OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 
