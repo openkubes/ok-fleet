@@ -3,22 +3,26 @@
 Every step needs the owner's explicit GO. Stop on any failure. Record each
 result in `~/Engineering-Evidence/ok-fleet/v1.2.0-release/`.
 
+Fixed inputs: application baseline `app_sha` =
+`ddef0c14c41fad519da58652c9e970a7da38b04a` (frozen Run 10 `7a25d04`); PR #10
+head `integration/v1.2.0`; `tooling_sha` = the merge commit of PR #10 on `main`
+(known after step 2). Workflow: `ok2 release (gated)`.
+
 | # | Step | Command / action | Pass criterion |
 |---|---|---|---|
-| 0 | Publisher | Kubernauts GmbH in `LICENSE`, `NOTICE`, package maintainer/vendor (no e-mail); copyright confirmed by the owner (2026-12-20) | done |
-| 1 | Approve | integration PR `integration/v1.2.0` → `main` (Runs 8–10 application, v1.2.0 release tooling, publisher, public docs) | owner review |
-| 2 | Merge | merge the integration PR (merge commit); close PR #9 **unmerged** as superseded; keep all branches | `main` contains `scripts/release/` with the v1.2.0 pins |
-| 3 | Build-only run | `gh workflow run "ok2 release (gated)" -r main -f app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a -f tooling_sha=<merge SHA> -f apple_signed=false -f authorize_signing=false` | success; binary digests = `baseline-digests.txt`; archives/packages match local qualification (RPM BUILDHOST aside) |
-| 4 | Pre-public cleanup | delete superseded workflow artifacts (38 preview binaries, 3 old release candidates) — see [the public-repository review](PUBLIC-REPOSITORY-REVIEW-v1.2.0.md); decide on lab names in engineering docs | none left except the step-3 candidate |
-| 5 | Visibility | make `openkubes/ok-fleet` public | repo public; forking policy as decided |
-| 6 | Protect | branch protection / ruleset on `main` (no force-push, no deletion, PR required) and a tag ruleset for `v*` (owner only); fork-PR workflow approval for outside contributors | settings applied |
-| 7 | Sign | `gh workflow run "ok2 release (gated)" -r main … -f apple_signed=false -f authorize_signing=true` | attestation + cosign succeed (public Rekor entry); `ok2-signed-manifest` uploaded |
-| 8 | Verify candidate | [Installation verification plan](INSTALL-VERIFICATION-PLAN-v1.2.0.md), stage A | all checks pass |
-| 9 | Tag | `git tag -a v1.2.0 <merge SHA> -m "OK Fleet v1.2.0"` and push | tag on the step-2 merge commit |
-| 10 | Release | GitHub Release `v1.2.0` with archives, packages, SBOMs, `SHA256SUMS`, `SHA256SUMS.sigstore.json`, notes from `RELEASE-NOTES-v1.2.0.md`; **not** marked pre-release | assets' digests = signed manifest |
-| 11 | Homebrew | create `openkubes/homebrew-tap`; `scripts/release/formula.sh <release-dir> v1.2.0` → `Formula/ok-fleet.rb`; push | `brew install` works |
-| 12 | Verify release | installation verification plan, stage B | all checks pass |
-| 13 | Record | evidence, release URL, Rekor log index, attestation IDs | archived |
+| 0 | Publisher | Kubernauts GmbH in `LICENSE`, `NOTICE`, DEB/RPM maintainer and vendor (no e-mail); copyright confirmed by the owner | done 2026-12-20 |
+| 1 | Pre-public cleanup | 41 superseded Actions artifacts archived offline (`~/Engineering-Evidence/ok-fleet/actions-artifacts-archive-20261220/`, verified) and deleted; lab names and internal tracker links kept (non-sensitive) | done 2026-12-20; 0 artifacts on GitHub |
+| 2 | Merge | `gh pr merge 10 -R openkubes/ok-fleet --merge`; `gh pr close 9 -R openkubes/ok-fleet -c "Superseded by v1.2.0 (#10); branch kept."` | `main` = merge commit `M`; PR #9 closed unmerged; no branch deleted |
+| 3 | Build-only run | `gh workflow run "ok2 release (gated)" -R openkubes/ok-fleet -r main -f app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a -f tooling_sha=M -f apple_signed=false -f authorize_signing=false` | success; binary digests = `scripts/release/baseline-digests.txt`; archives/packages = local requalification `20261220T003812Z` (RPM BUILDHOST aside) |
+| 4 | Visibility | `gh repo edit openkubes/ok-fleet --visibility public --accept-visibility-change-consequences` | public |
+| 5 | Settings | forking: `gh api -X PATCH repos/openkubes/ok-fleet -F allow_forking=true`; outside-contributor runs: `gh api -X PUT repos/openkubes/ok-fleet/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors`; rulesets (admin bypass): `main` — block deletion and force-push, require a pull request; tags `refs/tags/v*` — restrict creation, update and deletion | settings read back as applied |
+| 6 | Sign | `gh workflow run "ok2 release (gated)" -R openkubes/ok-fleet -r main -f app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a -f tooling_sha=M -f apple_signed=false -f authorize_signing=true` | attestation and cosign succeed (public Rekor entry); artifacts `ok2-release-candidate`, `ok2-signed-manifest` |
+| 7 | Verify candidate | [Installation verification plan](INSTALL-VERIFICATION-PLAN-v1.2.0.md), stage A | all checks pass |
+| 8 | Tag | `git tag -a v1.2.0 M -m "OK Fleet v1.2.0"`; `git push origin v1.2.0` | tag on `M` |
+| 9 | Release | `gh release create v1.2.0 -R openkubes/ok-fleet --verify-tag --title "OK Fleet v1.2.0" -F docs/release/RELEASE-NOTES-v1.2.0.md <archives> <packages> <sboms> SHA256SUMS SHA256SUMS.sigstore.json` (not pre-release) | asset digests = signed `SHA256SUMS` |
+| 10 | Homebrew | create `openkubes/homebrew-tap` (public); `sh scripts/release/formula.sh <release-dir> v1.2.0` → `Formula/ok-fleet.rb`; push | `brew install ok-fleet` works |
+| 11 | Verify release | installation verification plan, stage B | all checks pass |
+| 12 | Record | evidence, release URL, Rekor log index, attestation IDs → `~/Engineering-Evidence/ok-fleet/v1.2.0-release/` | archived |
 
 Deferred to later releases: Apple Developer ID signing and notarization; live
 qualification of the experimental capabilities. v1.0.0, v1.0.1 and v1.1.0 are
