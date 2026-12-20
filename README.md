@@ -1,8 +1,25 @@
-# OK Fleet v1.2.0
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
+    <img alt="OpenKubes Fleet — One Terminal. Any Cluster. See your fleet in motion. Kubernetes, Virtual Machines, GPUs and AI diagnostics. By Kubernauts GmbH." src="docs/assets/hero-light.png" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <img alt="Animated demo of ok2: fleet overview, live Kubernetes topology, VM topology, GPU topology, diagnostics, AI consent and interpretation, and the operator shell" src="docs/assets/demo/ok2-demo.gif" width="100%">
+</p>
+<p align="center"><sub>
+  Recorded with the released <code>ok2</code> v1.2.0 binary against <b>simulated</b> fixture clusters on loopback — no real cluster.
+  The AI answer comes from a local stub model. GPU views are <b>experimental</b>.
+  <a href="docs/assets/demo/ok2-demo.mp4">MP4 version</a> · <a href="scripts/demo/README.md">How the demo is recorded</a>
+</sub></p>
+
+# OpenKubes Fleet
 
 One Terminal. Any Cluster. See your fleet in motion.
 
-OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, its KubeVirt virtual machines and GPUs, explains problems with evidence-based diagnostics, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary (`ok2`): no agent, no server component, no cluster-side install. It reads your clusters read-only.
+OpenKubes Fleet (CLI `ok2`, in the terminal "OpenKubes OK Fleet") is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, its KubeVirt virtual machines and GPUs, explains problems with evidence-based diagnostics, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary (`ok2`): no agent, no server component, no cluster-side install. It reads your clusters read-only.
 
 v1.2.0 is the first public release (Apache-2.0, published by Kubernauts GmbH). Some capabilities are **experimental** — see [Capability maturity](docs/release/CAPABILITY-MATURITY.md) before relying on them. [Release notes](docs/release/RELEASE-NOTES-v1.2.0.md) · [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md)
 
