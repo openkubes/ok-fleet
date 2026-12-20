@@ -3,11 +3,13 @@ package tui
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/ai"
 	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/forwarding"
@@ -62,6 +64,13 @@ type Model struct {
 	resourceSeq       uint64
 	resourceCancel    context.CancelFunc
 	nearLimit         int64
+	gpuTrusted        []string // namespaces explicitly trusted for GPU exporters
+	aiProvider        ai.Provider
+	aiShare           ai.Level
+	aiSeq             int // AI request counter for the whole session
+	shellConfirm      bool
+	shellNote         string
+	runShell          func(*exec.Cmd) tea.Cmd // test seam; nil runs tea.ExecProcess
 	utilWarning       int64
 	utilCritical      int64
 	ascii             bool
@@ -203,6 +212,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p := m.namespacePicker; p != nil {
 			p.input.SetWidth(max(1, msg.Width-8))
 		}
+	case aiAnswerMsg:
+		m.applyAIAnswer(msg)
+	case shellDoneMsg:
+		m.applyShellDone(msg)
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 		m.styleSearch(&m.filter)
@@ -300,6 +313,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if k == "ctrl+c" {
 		return tea.Quit
 	}
+	if m.shellConfirm {
+		return m.shellKey(k)
+	}
+	m.shellNote = ""
 	if m.screen == explorer && m.filter.Focused() {
 		switch k {
 		case "esc":
@@ -321,6 +338,12 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.screen == namespaces {
 		return m.namespaceKey(msg)
+	}
+	if m.screen == topologyScreen && m.topo != nil && m.topo.filtering {
+		return m.topologyKey(k) // typing a filter: q is a letter, not Quit
+	}
+	if k == "!" && !m.filter.Focused() && (m.browser == nil || !m.browser.filter.Focused()) {
+		return m.openShellConfirm()
 	}
 	if k == "q" {
 		return tea.Quit

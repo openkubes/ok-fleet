@@ -36,7 +36,20 @@ type topologyState struct {
 	drill         bool
 	follow        bool // viewport follows the selection; paging turns it off
 	sidebar       bool // sidebar focus to restore on exit
+
+	// VM mode (:vm-topology, :vms): the same live view over KubeVirt VMs. table
+	// selects the VM table; the rest is the table's sort, filter and columns.
+	vm, gpu, diag, table bool
+	ai                   aiState
+	filter               string
+	filtering, menu      bool
+	menuIndex, sortCol   int
+	sortDesc             bool
+	colOffset            int
 }
+
+// extended reports a VM or GPU view (table, topology and details modes).
+func (t *topologyState) extended() bool { return t.vm || t.gpu || t.diag }
 
 // topoW is the width available to the topology: the dashboard body column.
 func (m *Model) topoW() int {
@@ -153,6 +166,10 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 		m.exitTopology()
 		return nil
 	}
+	if m.topo.extended() && m.topo.filtering { // typed text, never a command
+		m.tableKey2(k)
+		return nil
+	}
 	// Fleet keys keep their Run 5 meaning while the topology is open.
 	switch k {
 	case "tab", "f":
@@ -163,6 +180,27 @@ func (m *Model) topologyKey(k string) tea.Cmd {
 	}
 	if m.sidebarFocused() {
 		return m.topologyFleetKey(k)
+	}
+	if m.topo.extended() && !m.topo.drill {
+		if m.topo.table && m.tableKey2(k) {
+			return nil
+		}
+		if k == "v" && !m.topo.diag {
+			m.topo.table, m.scroll, m.topo.follow = !m.topo.table, 0, true
+			return nil
+		}
+		if m.topo.table && k == "enter" {
+			if m.selectedRow() >= 0 {
+				m.topo.drill, m.scroll = true, 0
+			}
+			return nil
+		}
+		if m.topo.table && k != "esc" && k != "o" && k != "c" {
+			return nil
+		}
+	}
+	if m.topo.drill && m.topo.diag {
+		return m.diagDetailKey(k)
 	}
 	if m.topo.drill {
 		if k == "esc" || k == "o" {
@@ -275,17 +313,39 @@ func (m *Model) topologyLines(width, height int) []string {
 	m.topo.width, m.topo.height = width, height
 	var lines []string
 	switch {
+	case m.topo.isLive && m.topo.drill && m.topo.vm:
+		lines = m.vmDetailLines()
+	case m.topo.isLive && m.topo.drill && m.topo.gpu:
+		lines = m.gpuDetailLines()
+	case m.topo.isLive && m.topo.drill && m.topo.diag:
+		lines = m.diagDetailLines()
 	case m.topo.isLive && m.topo.drill:
 		lines = m.podDetailLines()
 	case m.topo.isLive && (m.topo.live == nil || len(m.topo.snap.Clusters) == 0):
+		title := "LIVE TOPOLOGY"
+		if m.topo.vm {
+			title = "VIRTUAL MACHINES"
+		}
+		if m.topo.gpu {
+			title = "GPUS"
+		}
+		if m.topo.diag {
+			title = "DIAGNOSTICS"
+		}
 		lines = []string{
-			m.focusTitle("LIVE TOPOLOGY"), "",
+			m.focusTitle(title), "",
 			m.muted(m.topo.gatedNote),
 			m.muted("Live Topology observes only the clusters you've connected, read-only — no mutations."),
 			m.muted("It never shows simulated data. For a simulated topology without a cluster, run :demo."),
 		}
+	case m.topo.isLive && m.topo.vm && m.topo.table:
+		lines = m.vmTableLines()
+	case m.topo.isLive && m.topo.gpu && m.topo.table:
+		lines = m.gpuTableLines()
+	case m.topo.isLive && m.topo.diag:
+		lines = m.diagTableLines()
 	case m.topo.isLive:
-		if width < liveMinCard {
+		if width < liveMinCard && !m.topo.extended() {
 			lines = m.topoPlainLive()
 		} else {
 			lines = m.renderLiveGrouped()

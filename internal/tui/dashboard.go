@@ -71,6 +71,8 @@ func (m *Model) identity() (target, scope, view string) {
 	target = safe(m.targetName(e))
 	scope, view = "cluster-wide", "Overview"
 	switch {
+	case m.screen == topologyScreen && m.topo != nil && m.topo.extended():
+		view = m.extTitle()
 	case m.screen == topologyScreen && m.topo != nil && m.topo.isLive:
 		view = "Live Topology"
 	case m.screen == topologyScreen:

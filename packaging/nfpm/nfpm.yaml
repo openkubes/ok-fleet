@@ -23,12 +23,12 @@ version: "${OK2_VERSION}"
 version_schema: "none"
 section: "utils"
 priority: "optional"
-maintainer: "Clouds Sky GmbH <info@cloudssky.com>"
+maintainer: "Kubernauts GmbH"
 description: |
   OK Fleet — One Terminal. Any Cluster.
   Standalone fleet-native Kubernetes terminal. Independent of the OpenKubes
   Runtime. Reads existing kubeconfig contexts read-only.
-vendor: "Clouds Sky GmbH"
+vendor: "Kubernauts GmbH"
 homepage: "https://github.com/openkubes/ok-fleet"
 license: "Apache-2.0"
 

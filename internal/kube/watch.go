@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,8 @@ const (
 	watchConnBytes int64 = 16 << 20 // 16 MiB per watch connection, then reconnect
 	objectBytes          = 256 << 10
 	listTimeout          = 10 * time.Second
+	scrapeBytes    int64 = 8 << 20 // 8 MiB per virt-handler metrics response
+	scrapeLine           = 64 << 10
 )
 
 // WatchClient is a hand-driven, byte-capped list+watch client over the Run 5/6
@@ -82,6 +85,16 @@ type listEnvelope struct {
 // whether the read was complete (false when a page or item budget truncated it),
 // and the terminal State. Each item is passed to fn.
 func (c *WatchClient) List(ctx context.Context, d resource.Definition, namespace string, maxPages, maxItems int, fn func(json.RawMessage) error) (rv string, complete bool, state State) {
+	return c.list(ctx, d, namespace, "", maxPages, maxItems, fn)
+}
+
+// ListLabeled is List with a label selector. The watcher policy admits a selector
+// only where it is allowlisted (the virt-launcher Pod metrics).
+func (c *WatchClient) ListLabeled(ctx context.Context, d resource.Definition, selector string, maxPages, maxItems int, fn func(json.RawMessage) error) (string, bool, State) {
+	return c.list(ctx, d, "", selector, maxPages, maxItems, fn)
+}
+
+func (c *WatchClient) list(ctx context.Context, d resource.Definition, namespace, selector string, maxPages, maxItems int, fn func(json.RawMessage) error) (rv string, complete bool, state State) {
 	path, ok := c.collectionPath(d, namespace)
 	if !ok {
 		return "", false, Forbidden
@@ -90,6 +103,9 @@ func (c *WatchClient) List(ctx context.Context, d resource.Definition, namespace
 	items := 0
 	for page := 0; page < maxPages; page++ {
 		vals := url.Values{"limit": {pageLimit}}
+		if selector != "" {
+			vals.Set("labelSelector", selector)
+		}
 		if cont != "" {
 			vals.Set("continue", cont)
 		}
@@ -147,6 +163,69 @@ func (c *WatchClient) getInto(ctx context.Context, path, query string, limit int
 	}
 	if int64(len(data)) > limit || json.Unmarshal(data, into) != nil {
 		return Unexpected
+	}
+	return Responded
+}
+
+// Scrape reads one virt-handler Pod's Prometheus text metrics through the API
+// server Pod proxy (GET only, policy-allowlisted path, byte- and line-capped) and
+// passes each line to fn. Forbidden means the optional pods/proxy read is not
+// granted.
+func (c *WatchClient) Scrape(ctx context.Context, namespace, pod string, fn func(line []byte) error) State {
+	path, ok := HandlerMetricsPath(namespace, pod)
+	if !ok {
+		return Forbidden
+	}
+	return c.scrape(ctx, path, fn)
+}
+
+// ScrapeExporter reads one GPU exporter Pod's metrics (DCGM or the HAMi
+// monitor) through the Pod proxy, with the same caps as Scrape.
+func (c *WatchClient) ScrapeExporter(ctx context.Context, e Exporter, namespace, pod string, fn func(line []byte) error) State {
+	path, ok := ExporterPath(e, namespace, pod)
+	if !ok {
+		return Forbidden
+	}
+	return c.scrape(ctx, path, fn)
+}
+
+func (c *WatchClient) scrape(ctx context.Context, path string, fn func(line []byte) error) State {
+	rctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	if err := c.limiter.Wait(rctx); err != nil {
+		if rctx.Err() == nil {
+			return Throttled
+		}
+		return transportState(rctx, err)
+	}
+	ep := c.endpoint
+	ep.Path, ep.RawQuery = c.endpoint.Path+path, ""
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, ep.String(), nil)
+	if err != nil {
+		return Unexpected
+	}
+	req.Header.Set("Accept", "text/plain")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return transportState(rctx, err)
+	}
+	defer resp.Body.Close()
+	if st := responseState(resp.StatusCode); st != Responded {
+		return st
+	}
+	counted := &countingReader{r: resp.Body, limit: scrapeBytes}
+	sc := bufio.NewScanner(counted)
+	sc.Buffer(make([]byte, 0, 4096), scrapeLine)
+	for sc.Scan() {
+		if err := fn(sc.Bytes()); err != nil {
+			return Unexpected
+		}
+	}
+	if err := sc.Err(); err != nil {
+		if rctx.Err() != nil {
+			return transportState(rctx, err)
+		}
+		return Unexpected // over the byte or line budget, or a broken stream
 	}
 	return Responded
 }

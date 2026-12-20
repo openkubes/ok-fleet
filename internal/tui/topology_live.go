@@ -122,6 +122,15 @@ func (m *Model) syncLive() {
 		m.topo.snap = m.topo.live.Snapshot()
 	}
 	if groups := m.liveGroups(); len(groups) > 0 && m.selectedGroup(groups) < 0 && !m.topo.drill {
+		if m.topo.vm && m.selectVMByName(groups) {
+			return
+		}
+		if m.topo.extended() && m.topo.table {
+			if keys := m.tableKeys(); len(keys) > 0 {
+				m.topo.sel, m.topo.follow = keys[0], true
+				return
+			}
+		}
 		m.topo.sel, m.topo.follow = groups[0].key, true
 	}
 }
@@ -199,6 +208,19 @@ func nodeGroups(c topology.ClusterView, n topology.Node, deployments map[string]
 func (m *Model) liveGroups() []podGroup {
 	if m.topo == nil {
 		return nil
+	}
+	if m.topo.vm {
+		return vmGroups(m.topo.snap)
+	}
+	if m.topo.gpu {
+		return gpuGroups(m.topo.snap)
+	}
+	if m.topo.diag {
+		var out []podGroup
+		for _, k := range m.tableKeys() {
+			out = append(out, podGroup{key: k, kind: diagItem})
+		}
+		return out
 	}
 	var out []podGroup
 	for _, c := range m.topo.snap.Clusters {
@@ -387,18 +409,44 @@ func (m *Model) renderLiveGrouped() []string {
 		Render("LIVE")
 	info := t.style("muted").Render(fmt.Sprintf("  read-only observation  ·  %d clusters  ·  observed %s",
 		len(snap.Clusters), snap.Observed.Format("15:04:05")))
+	if m.topo.vm {
+		info = t.style("muted").Render(fmt.Sprintf("  read-only observation  ·  %d clusters  ·  %d VMs  ·  observed %s",
+			len(snap.Clusters), m.vmCount(), snap.Observed.Format("15:04:05")))
+	}
+	if m.topo.gpu {
+		info = t.style("muted").Render(fmt.Sprintf("  read-only observation  ·  %d clusters  ·  %s  ·  observed %s",
+			len(snap.Clusters), m.gpuSummary(), snap.Observed.Format("15:04:05")))
+	}
 	out := []string{fit(tag+info, width), ""}
 
 	// As many cluster columns as fit at the minimum card width; joinColumns
 	// wraps the rest onto further rows.
 	n := len(snap.Clusters)
-	perRow := min(n, max(1, (width+liveGap)/(liveMinCard+liveGap)))
+	minCard := liveMinCard
+	if m.topo.extended() {
+		minCard = vmMinCard
+	}
+	perRow := min(n, max(1, (width+liveGap)/(minCard+liveGap)))
 	clusterWidth, _ := fitColumns(width, perRow, 0)
 	blocks := make([]string, 0, n)
 	for _, c := range snap.Clusters {
+		if m.topo.vm {
+			blocks = append(blocks, strings.Join(m.vmCluster(c, t, clusterWidth), "\n"))
+			continue
+		}
+		if m.topo.gpu {
+			blocks = append(blocks, strings.Join(m.gpuCluster(c, t, clusterWidth), "\n"))
+			continue
+		}
 		blocks = append(blocks, strings.Join(m.liveCluster(c, t, clusterWidth), "\n"))
 	}
 	out = append(out, joinColumns(blocks, width, liveGap)...)
+	if m.topo.vm {
+		return append(out, "", fit(m.vmLegend(t), width))
+	}
+	if m.topo.gpu {
+		return append(out, "", fit(m.gpuLegend(t), width))
+	}
 	return append(out, "", fit(m.topoLegend(t), width))
 }
 
@@ -573,8 +621,26 @@ func (m *Model) topologyFooter() string {
 	switch {
 	case m.sidebarFocused():
 		return "↑ ↓ Cluster   Enter Connect   r Retry   Tab Topology   f Fullscreen   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.diag && m.topo.drill && m.topo.ai.stage == aiPreview:
+		return "Enter Send to AI   Esc Cancel   ↑ ↓ PgUp PgDn Scroll   q Quit"
+	case m.topo != nil && m.topo.diag && m.topo.drill:
+		return "1–9 Copy command   a AI explain (preview first)   ↑ ↓ Scroll   Esc Findings   Tab Fleet   ! Shell   q Quit"
+	case m.topo != nil && m.topo.diag:
+		return "↑ ↓ Finding   PgUp PgDn Home End   Enter Evidence   / Filter   s Sort   ← → Columns   Tab Fleet   ! Shell   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.drill && m.topo.extended() && !m.topo.diag:
+		return "↑ ↓ Scroll   PgUp PgDn Page   Home End   Esc Back   Tab Fleet   q Quit"
 	case m.topo != nil && m.topo.drill:
 		return "↑ ↓ Scroll   PgUp PgDn Page   Home End   Esc Topology   Tab Fleet   q Quit"
+	case m.topo != nil && m.topo.extended() && m.topo.filtering:
+		return "Type to filter   Enter Keep   Esc Clear"
+	case m.topo != nil && m.topo.vm && m.topo.table:
+		return "↑ ↓ VM   PgUp PgDn Home End   Enter Details   / Filter   s Sort   ← → Columns   v Topology   Tab Fleet   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.gpu && m.topo.table:
+		return "↑ ↓ Item   PgUp PgDn Home End   Enter Details   / Filter   s Sort   ← → Columns   v Topology   Tab Fleet   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.gpu:
+		return "↑ ↓ Item   ← → Host   PgUp PgDn Page   Home End   Enter Details   v Table   Tab Fleet   c Mono   f Fullscreen   Esc Overview   q Quit"
+	case m.topo != nil && m.topo.vm:
+		return "↑ ↓ VM   ← → Host   PgUp PgDn Page   Home End   Enter Details   v Table   Tab Fleet   c Mono   f Fullscreen   Esc Overview   q Quit"
 	case m.topo != nil && m.topo.isLive:
 		return "↑ ↓ Workload   ← → Node   PgUp PgDn Page   Home End   Enter Pods   Tab Fleet   c Mono   f Fullscreen   Esc Overview   q Quit"
 	}

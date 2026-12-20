@@ -133,13 +133,18 @@ func (m *Model) title(width int) string {
 		if m.topo != nil && m.topo.isLive {
 			title = "Live Topology"
 		}
+		if m.topo != nil && m.topo.extended() {
+			title = m.extTitle()
+		}
 	}
 	return m.accent(fit(safe(m.brand)+"  |  "+title, width))
 }
 
 func (m *Model) View() tea.View {
 	lines := m.headerLines()
-	if m.screen == dashboard || m.screen == topologyScreen {
+	if m.shellConfirm {
+		lines = append(lines, m.shellConfirmLines()...)
+	} else if m.screen == dashboard || m.screen == topologyScreen {
 		lines = append(lines, m.dashboardLines()...)
 	} else if m.screen == palette {
 		lines = append(lines, m.paletteLines()...)
@@ -157,7 +162,14 @@ func (m *Model) View() tea.View {
 	for len(lines) < m.height-1 {
 		lines = append(lines, "")
 	}
-	lines = append(lines, m.muted(m.footer()))
+	switch {
+	case m.shellConfirm:
+		lines = append(lines, m.muted("Enter Open operator shell   any other key Cancel"))
+	case m.shellNote != "":
+		lines = append(lines, m.accent(m.shellNote))
+	default:
+		lines = append(lines, m.muted(m.footer()))
+	}
 	for i := range lines {
 		lines[i] = fit(lines[i], m.width)
 	}
@@ -280,6 +292,9 @@ func (m *Model) panelLines() []string {
 			":events  Namespace events    :pf  Port forward manager",
 			"Selected resource   d Describe    e Events    l Pod logs    F Port forward",
 			":topology  Live Topology of connected clusters    :demo  Topology Demo (simulation)",
+			":vms  Virtual Machines (KubeVirt)    :vm-topology  VM Topology    v  Table/Topology",
+			":gpus  GPUs (NVIDIA, HAMi)    :gpu-topology  GPU Topology    :diagnose  Diagnostics",
+			"!  or :shell  Operator shell (your local shell, outside OK Fleet's read-only boundary; exit returns here)",
 			"Fleet   connection ● connected  ◌ connecting  ○ not connected  × failed,   then health ✓ ! … × (· when not connected)",
 		}
 		if m.browser != nil {
@@ -305,7 +320,7 @@ func (m *Model) footer() string {
 		if m.width < 76 {
 			return "Tab Focus  n NS  : Go  ? Help  f Full  Enter Target  x Pods"
 		}
-		return "Tab Focus   n Namespace   : Go   ? Help   f Fullscreen   Enter Target   x Pods   c Contexts   r Retry"
+		return "Tab Focus   n Namespace   : Go   ? Help   f Fullscreen   Enter Target   x Pods   c Contexts   r Retry   ! Shell"
 	case palette:
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case namespaces:

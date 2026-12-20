@@ -2,6 +2,7 @@ package kube
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -24,6 +25,94 @@ var nodeMetrics = resource.Definition{
 	ListKind: "NodeMetricsList", ItemKind: "NodeMetrics", Namespaced: false,
 }
 
+// podMetrics is the metrics.k8s.io Pod-usage collection. The watcher may LIST it
+// only with the exact virt-launcher label selector (launcherSelector): launcher
+// resource usage for the VM views, never Pod usage in general.
+var podMetrics = resource.Definition{
+	GroupVersion: "metrics.k8s.io/v1beta1", Plural: "pods",
+	ListKind: "PodMetricsList", ItemKind: "PodMetrics", Namespaced: true,
+}
+
+// LauncherSelector selects KubeVirt virt-launcher Pods.
+const LauncherSelector = "kubevirt.io=virt-launcher"
+
+// KubeVirt VirtualMachines and VirtualMachineInstances (read-only list+watch).
+var (
+	VirtualMachines = resource.Definition{
+		GroupVersion: "kubevirt.io/v1", Plural: "virtualmachines",
+		ListKind: "VirtualMachineList", ItemKind: "VirtualMachine", Namespaced: true,
+	}
+	VirtualMachineInstances = resource.Definition{
+		GroupVersion: "kubevirt.io/v1", Plural: "virtualmachineinstances",
+		ListKind: "VirtualMachineInstanceList", ItemKind: "VirtualMachineInstance", Namespaced: true,
+	}
+	PodMetrics = podMetrics
+	// KubeVirts locates KubeVirt installations (the virt-handler namespace).
+	// LIST only; the cluster-scoped KubeVirt CR is installer-controlled.
+	KubeVirts = resource.Definition{
+		GroupVersion: "kubevirt.io/v1", Plural: "kubevirts",
+		ListKind: "KubeVirtList", ItemKind: "KubeVirt", Namespaced: true,
+	}
+)
+
+// ClusterPolicies are NVIDIA GPU Operator installations (cluster-scoped,
+// admin-created); their status names the operator namespace, a trust anchor for
+// the DCGM exporter. LIST only.
+var ClusterPolicies = resource.Definition{
+	GroupVersion: "nvidia.com/v1", Plural: "clusterpolicies",
+	ListKind: "ClusterPolicyList", ItemKind: "ClusterPolicy", Namespaced: false,
+}
+
+// Exporter identifies a GPU metrics exporter reachable through the Pod proxy.
+type Exporter struct {
+	Scheme, Port, NamePart string // the Pod name must contain NamePart
+}
+
+var (
+	// DCGM is the NVIDIA DCGM exporter (plain HTTP metrics on 9400).
+	DCGM = Exporter{Scheme: "http", Port: "9400", NamePart: "dcgm-exporter"}
+	// HAMiMonitor is the HAMi device plugin's vGPU monitor (9394).
+	HAMiMonitor = Exporter{Scheme: "http", Port: "9394", NamePart: "hami-device-plugin"}
+	exporters   = []Exporter{DCGM, HAMiMonitor}
+)
+
+// ExporterPath is the policy-allowed proxy path of one exporter Pod.
+func ExporterPath(e Exporter, namespace, pod string) (string, bool) {
+	if !slices.Contains(exporters, e) || len(validation.IsDNS1123Label(namespace)) != 0 ||
+		!strings.Contains(pod, e.NamePart) || len(validation.IsDNS1123Subdomain(pod)) != 0 {
+		return "", false
+	}
+	return "/api/v1/namespaces/" + namespace + "/pods/" + e.Scheme + ":" + pod + ":" + e.Port + "/proxy/metrics", true
+}
+
+// exporterRoute matches exactly an ExporterPath of a known exporter.
+func (g readPolicy) exporterRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, g.origin.Path+"/api/v1/namespaces/")
+	if !ok {
+		return false
+	}
+	ns, rest, ok := strings.Cut(rest, "/pods/")
+	if !ok {
+		return false
+	}
+	for _, e := range exporters {
+		target, found := strings.CutSuffix(rest, ":"+e.Port+"/proxy/metrics")
+		if pod, scheme := strings.CutPrefix(target, e.Scheme+":"); found && scheme {
+			if p, ok := ExporterPath(e, ns, pod); ok && g.origin.Path+p == path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// virt-handler metrics are reached only through the API server Pod proxy, on the
+// standard KubeVirt metrics port, for Pods named like the virt-handler DaemonSet.
+const (
+	handlerPrefix = "virt-handler-"
+	handlerPort   = "8443"
+)
+
 // watchCollections is the exact allowlist of collections the LiveSource may list
 // and watch. Events are deliberately excluded here — they are LIST-only (§1) and
 // handled by eventRoute.
@@ -32,7 +121,8 @@ func watchCollections() []resource.Definition {
 	pods, _ := resource.Pods.Definition()
 	deployments, _ := resource.Deployments.Definition()
 	services, _ := resource.Services.Definition()
-	return []resource.Definition{nodes, pods, deployments, replicaSets, services, endpointSlices}
+	return []resource.Definition{nodes, pods, deployments, replicaSets, services, endpointSlices,
+		VirtualMachines, VirtualMachineInstances}
 }
 
 // watchAllows is the LiveSource read envelope: the version probe, bounded Events
@@ -47,6 +137,21 @@ func (g readPolicy) watchAllows(path, raw string) bool {
 	}
 	if g.matchesWatchCollection(nodeMetrics, path) { // node metrics: LIST-only, never watch
 		return listQuery(raw)
+	}
+	if path == g.origin.Path+definitionRoot(podMetrics)+"/"+podMetrics.Plural { // launcher usage: LIST-only
+		return launcherQuery(raw)
+	}
+	if path == g.origin.Path+definitionRoot(KubeVirts)+"/"+KubeVirts.Plural { // installations: LIST-only
+		return listQuery(raw)
+	}
+	if path == g.origin.Path+definitionRoot(ClusterPolicies)+"/"+ClusterPolicies.Plural { // GPU Operator: LIST-only
+		return listQuery(raw)
+	}
+	if g.exporterRoute(path) {
+		return raw == ""
+	}
+	if g.handlerMetricsRoute(path) {
+		return raw == ""
 	}
 	for _, d := range watchCollections() {
 		if g.matchesWatchCollection(d, path) {
@@ -123,6 +228,44 @@ func watchQuery(raw string, d resource.Definition) bool {
 		q.Del("fieldSelector")
 	}
 	return len(q) == 0
+}
+
+// launcherQuery accepts a bounded LIST carrying exactly the virt-launcher label
+// selector, plus an optional continuation token.
+func launcherQuery(raw string) bool {
+	if len(raw) > 3*maxContinuation+320 {
+		return false
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil || q.Encode() != raw || len(q["labelSelector"]) != 1 || q.Get("labelSelector") != LauncherSelector {
+		return false
+	}
+	q.Del("labelSelector")
+	return listQuery(q.Encode())
+}
+
+// handlerMetricsRoute matches exactly
+// /api/v1/namespaces/<ns>/pods/https:virt-handler-<suffix>:8443/proxy/metrics.
+func (g readPolicy) handlerMetricsRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, g.origin.Path+"/api/v1/namespaces/")
+	if !ok {
+		return false
+	}
+	ns, rest, ok := strings.Cut(rest, "/pods/https:")
+	if !ok || len(validation.IsDNS1123Label(ns)) != 0 {
+		return false
+	}
+	pod, ok := strings.CutSuffix(rest, ":"+handlerPort+"/proxy/metrics")
+	return ok && strings.HasPrefix(pod, handlerPrefix) && len(validation.IsDNS1123Subdomain(pod)) == 0
+}
+
+// HandlerMetricsPath is the policy-allowed proxy path of one virt-handler Pod.
+func HandlerMetricsPath(namespace, pod string) (string, bool) {
+	if len(validation.IsDNS1123Label(namespace)) != 0 || !strings.HasPrefix(pod, handlerPrefix) ||
+		len(validation.IsDNS1123Subdomain(pod)) != 0 {
+		return "", false
+	}
+	return "/api/v1/namespaces/" + namespace + "/pods/https:" + pod + ":" + handlerPort + "/proxy/metrics", true
 }
 
 func validResourceVersion(s string) bool {

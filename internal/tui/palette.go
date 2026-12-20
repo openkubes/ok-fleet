@@ -25,6 +25,12 @@ func (m *Model) commands() []command {
 		{key: "events", name: "Namespace events", run: func() tea.Cmd { return m.beginOperation(clusterEvents, false) }},
 		{name: "Fleet overview", run: func() tea.Cmd { return m.dashboardKey("o") }},
 		{key: "topology", aliases: []string{"topology-live"}, name: "Live Topology (connected clusters, read-only)", run: m.launchLiveTopology},
+		{key: "vms", aliases: []string{"vm"}, name: "Virtual Machines (KubeVirt, connected clusters, read-only)", run: func() tea.Cmd { return m.launchVMs(true) }},
+		{key: "vm-topology", name: "VM Topology (KubeVirt hosts and VMs, read-only)", run: func() tea.Cmd { return m.launchVMs(false) }},
+		{key: "gpus", aliases: []string{"gpu"}, name: "GPUs (NVIDIA, HAMi; connected clusters, read-only)", run: func() tea.Cmd { return m.launchGPUs(true) }},
+		{key: "gpu-topology", name: "GPU Topology (hosts, GPUs and their workloads, read-only)", run: func() tea.Cmd { return m.launchGPUs(false) }},
+		{key: "diagnose", aliases: []string{"diag"}, name: "Diagnostics (evidence-based findings; optional AI explanation)", run: m.launchDiagnose},
+		{key: "shell", name: "Operator shell — also ! from any view (local, outside the read-only boundary)", run: m.openShellConfirm},
 		{key: "demo", aliases: []string{"topology-demo"}, name: "Topology Demo (simulation, no cluster needed)", run: m.enterTopology},
 		{key: "config", name: "Fleet configuration", run: func() tea.Cmd {
 			m.screen, m.back, m.scroll = configuration, dashboard, 0
@@ -111,7 +117,7 @@ func (m *Model) paletteLines() []string {
 		c := matches[i]
 		name := c.name
 		if c.key != "" {
-			name = cell(":"+c.key, 11) + name
+			name = cell(":"+c.key, 14) + name
 		}
 		if i == m.scroll {
 			lines = append(lines, m.accent(" › "+name))

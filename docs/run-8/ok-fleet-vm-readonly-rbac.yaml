@@ -1,0 +1,107 @@
+# OK Fleet v1.0.1 — KubeVirt VM visibility: dedicated read-only RBAC
+#
+# REVIEW BEFORE APPLYING. ok2 does not and cannot apply this manifest. It grants
+# a dedicated, least-privilege, READ-ONLY identity exactly the surface the VM
+# views (:vms, :vm-topology) read — nothing else. No secrets, no configmaps, no
+# write verbs, no KubeVirt subresources (console, VNC, start/stop/migrate), no
+# VirtualMachineInstanceMigrations. The ok2 request policy independently
+# enforces GET-only, the exact route allowlist and byte caps.
+#
+#   kubectl --context <cluster> apply -f ok-fleet-vm-readonly-rbac.yaml
+#   kubectl --context <cluster> delete -f ok-fleet-vm-readonly-rbac.yaml
+#
+# Two parts:
+#   1. ClusterRole ok-fleet-vms-readonly — VM inventory, placement and the
+#      metrics.k8s.io usage of hosts and virt-launcher Pods. Required.
+#   2. Role ok-fleet-vms-handler-metrics in the KubeVirt namespace — the
+#      OPTIONAL ELEVATED read: `get pods/proxy`, used only to fetch
+#      /metrics from virt-handler Pods (guest CPU and memory). Kubernetes RBAC
+#      cannot narrow pods/proxy to one Pod name, port or path, so this grants
+#      GET through the API server proxy to every Pod in that namespace; ok2
+#      itself sends only GET https:virt-handler-*:8443/proxy/metrics. Omit
+#      this part to run without guest metrics: the views then show
+#      "VM metrics restricted" and the separately labelled launcher usage.
+#      Change `namespace: kubevirt` if KubeVirt is installed elsewhere
+#      (e.g. openshift-cnv).
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ok-fleet-vms
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: vm-readonly
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ok-fleet-vms-readonly
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: vm-readonly
+rules:
+  # Hosts, virt-launcher Pods (placement) and virt-handler Pods (discovery).
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+  # VM inventory, lifecycle, placement and live-migration state.
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines", "virtualmachineinstances"]
+    verbs: ["get", "list", "watch"]
+  # The KubeVirt installation CR — LIST only — locates the virt-handler
+  # namespace, so only the genuine virt-handler Pods are ever scraped.
+  - apiGroups: ["kubevirt.io"]
+    resources: ["kubevirts"]
+    verbs: ["get", "list"]
+  # Host utilization and virt-launcher Pod usage — LIST only.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ok-fleet-vms
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: vm-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ok-fleet-vms-readonly
+subjects:
+  - kind: ServiceAccount
+    name: ok-fleet-vms
+    namespace: kube-system
+---
+# OPTIONAL ELEVATED READ — guest metrics from virt-handler (see header).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ok-fleet-vms-handler-metrics
+  namespace: kubevirt
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: vm-readonly
+rules:
+  - apiGroups: [""]
+    resources: ["pods/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ok-fleet-vms-handler-metrics
+  namespace: kubevirt
+  labels:
+    app.kubernetes.io/name: ok-fleet
+    app.kubernetes.io/component: vm-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ok-fleet-vms-handler-metrics
+subjects:
+  - kind: ServiceAccount
+    name: ok-fleet-vms
+    namespace: kube-system

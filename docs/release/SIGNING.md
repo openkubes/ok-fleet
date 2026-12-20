@@ -65,13 +65,13 @@ build is unsigned. For distribution on clean machines (no Gatekeeper prompt), th
 owner must:
 
 1. **Enroll / confirm** an Apple Developer Program account (Organization:
-   Clouds Sky GmbH) and create a **Developer ID Application** signing certificate;
+   Kubernauts GmbH) and create a **Developer ID Application** signing certificate;
    install it in the signing host's keychain.
 2. **Create an app-specific password** (or App Store Connect API key) for
    `notarytool` and store it in the keychain:
    `xcrun notarytool store-credentials …`.
 3. **Sign** each macOS binary with hardened runtime:
-   `codesign --force --options runtime --timestamp --sign "Developer ID Application: Clouds Sky GmbH (<TEAMID>)" ok2`
+   `codesign --force --options runtime --timestamp --sign "Developer ID Application: Kubernauts GmbH (<TEAMID>)" ok2`
 4. **Re-package and re-checksum** the signed binaries (signing changed the bytes),
    regenerate SBOM subjects and the Homebrew `sha256` values.
 5. **Notarize** the archive/zip and **staple**:
