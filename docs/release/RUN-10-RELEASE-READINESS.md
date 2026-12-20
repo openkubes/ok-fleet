@@ -57,6 +57,40 @@ v2.18.0` (pinned, the newest release at least two weeks old) and its
 dependencies; `go.opentelemetry.io/otel` raised to v1.47.0 (GO-2026-6975) and
 `go.yaml.in/yaml/v4` to the stable v4.0.0. Binary about 25 → 34 MB.
 
+### Requalification after the publisher change (2026-12-20)
+
+Publisher Kubernauts GmbH (`LICENSE`, `NOTICE`, DEB/RPM maintainer and vendor).
+Run `20261220T003812Z`: app `ddef0c1` (unchanged) + tooling from
+`integration/v1.2.0` `1b42337`, pinned container — **all steps PASS**; binaries
+byte-identical to the pins; notices 74/74; vulnerability scans 13/13 clean; SBOMs
+4/4; checksums 20/20; install qualification **16/16**; formula `1.2.0` valid.
+Evidence: `~/Engineering-Evidence/ok-fleet/run-10-release/qualify-v1.2.0-kubernauts-20261220T003812Z/`.
+Archives and packages changed (metadata and notices); this run supersedes the
+artifact digests above:
+
+```
+c09546069ef7a6540342a45afa68c83fa38f0e5174b4874b15eb72eb3e225224  archives/ok2-v1.2.0-darwin-amd64.tar.gz
+b4100513f7561728299b1de9846395435705f3ca3a58d849b6e42a31c1389bb5  archives/ok2-v1.2.0-darwin-arm64.tar.gz
+281f12532e4f705a0b9b7d3c43c8b2a944c13c30370289f81db224b35bd3537e  archives/ok2-v1.2.0-linux-amd64.tar.gz
+78f211cdcf112787ce668bf9a38bd21c1c27876322cf585db2806e7e70d4c274  archives/ok2-v1.2.0-linux-arm64.tar.gz
+cf360d2f15af3f3f592fb0f2c22a27613e97062df68dbc3771c45d7dc1b8f2da  bin/darwin-amd64/ok2
+eaac620c165ef3aac6674c0af34180c53ef2e7d7ebd188220ae411e2b82cac00  bin/darwin-arm64/ok2
+b4a5a6def9e4939bd57fcb9acd89590f7e871a97cb978b7b9361d93e2f2c1486  bin/linux-amd64/ok2
+44e5bbb3746bc04b36139d3bff47175e4e1a0d1f3e7e917217bda168706289a5  bin/linux-arm64/ok2
+96dc8edeb5ffb0e80631c58e78e9260e408d1f184725b5b3bc3fdbc2579d6633  packages/ok-fleet-1.2.0-1.aarch64.rpm
+2f502b30b6b417f7a3cdd2ea6e258fe725d3bd6bf7f1eafc4436d22afb151b92  packages/ok-fleet-1.2.0-1.x86_64.rpm
+00aab80c3b5ae1983d526313f6f26de685f905e58bc48341211c563e76f91b69  packages/ok-fleet_1.2.0_amd64.deb
+57be6a4df4af0a426bea55e8537735c8357c89d28b1c96056481a1a381f5fe68  packages/ok-fleet_1.2.0_arm64.deb
+eed14b2ae3747ac19607101291cc049ba2b542bf3ff711b46fdd7e73ee5bb834  sbom/ok2-darwin-amd64.buildinfo.txt
+adc52694949423799fd68cd43274546c3bbb1498e3384d09ea59dafb16044c38  sbom/ok2-darwin-amd64.cdx.json
+43498cf9a2bac2a183f360fd4ac430754b6d86778e50645af730cbc67e97f14d  sbom/ok2-darwin-arm64.buildinfo.txt
+ef27565897c9b83678344d21e0e014fd563a3a9949097361526b727798514e28  sbom/ok2-darwin-arm64.cdx.json
+1810c6c0eb6ee037901f64942d9375571e1e4bf8b1806a752c5ee09d784f015e  sbom/ok2-linux-amd64.buildinfo.txt
+d025e367dd2fc552f5fbde2824cf8c65f335982ffcf2e8bc4f9c63c7974739dc  sbom/ok2-linux-amd64.cdx.json
+27a9ea516bd33b555f2a2d98a35d7e982bf2f77c814a0e2db57765592ee638d4  sbom/ok2-linux-arm64.buildinfo.txt
+090e1f06e00113d2be38732f38e43a7293593ac82ef1c5bf2822e25279ccafbb  sbom/ok2-linux-arm64.cdx.json
+```
+
 ## 4. Gates preserved
 
 Signing (keyless cosign, `authorize_signing=true` only), macOS Developer-ID
