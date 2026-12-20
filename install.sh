@@ -59,11 +59,15 @@ fetch() {  # fetch <url> <dest>
 }
 
 sha_verify() {  # sha_verify <manifest> <file-relative-name> in cwd
-    if have sha256sum; then
-        grep " $2\$" "$1" | sha256sum -c - >/dev/null 2>&1
-    elif have shasum; then
-        grep " $2\$" "$1" | shasum -a 256 -c - >/dev/null 2>&1
+    # Exactly one manifest entry for the file, compared explicitly: a missing
+    # entry must fail even where `sha256sum -c` accepts empty input (macOS).
+    want=$(awk -v f="$2" '$2 == f { n++; h = $1 } END { if (n == 1) print h }' "$1")
+    printf '%s\n' "$want" | grep -qE '^[0-9a-f]{64}$' || return 1
+    [ -f "$2" ] || return 1
+    if have sha256sum; then got=$(sha256sum < "$2" | awk '{ print $1 }')
+    elif have shasum; then got=$(shasum -a 256 < "$2" | awk '{ print $1 }')
     else die "need sha256sum or shasum"; fi
+    [ "$got" = "$want" ]
 }
 
 main() {
@@ -93,8 +97,10 @@ an unrelated 'ok2' it did not place.)"
     tmp=$(mktemp -d) ; trap 'rm -rf "$tmp"' EXIT INT TERM
     cd "$tmp"
 
+    # The signed manifest lists archives as archives/<name>; keep that layout.
     say "downloading $archive"
-    fetch "$base/$archive"                     "$archive"
+    mkdir -p archives
+    fetch "$base/$archive"                     "archives/$archive"
     fetch "$base/SHA256SUMS"                   "SHA256SUMS"
     fetch "$base/SHA256SUMS.sigstore.json"     "SHA256SUMS.sigstore.json"
 
@@ -113,13 +119,12 @@ Verification is mandatory and cannot be skipped."
     # 2) MANDATORY checksum verification of the archive against the signed manifest.
     say "verifying archive checksum"
     sha_verify "SHA256SUMS" "archives/$archive" \
-        || sha_verify "SHA256SUMS" "$archive" \
         || die "CHECKSUM VERIFICATION FAILED — aborting. Do not install."
 
     # 3) Rootless install.
     datadir=${XDG_DATA_HOME:-$HOME/.local/share}/ok2
     mkdir -p "$bindir" "$datadir"
-    tar -xzf "$archive"
+    tar -xzf "archives/$archive"
     src=$(find . -type f -name ok2 | head -1)
     [ -n "$src" ] || die "archive did not contain the ok2 binary"
     install -m 0755 "$src" "$target" 2>/dev/null || {

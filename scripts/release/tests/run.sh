@@ -193,6 +193,25 @@ grep -q '[$]{OK2_' "$rtmp" && bad "placeholder survives render" || ok "render le
 grep -q 'src: "/x/ok2"' "$rtmp" && ok "render substitutes the binary src" || bad "render src substitution"
 rm -f "$rtmp"
 
+# installer end to end on a flat, GitHub-Release-style layout whose signed
+# manifest lists archives/<name> (cosign stubbed; the identity is checked above)
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) ip=darwin-arm64 ;; Darwin-x86_64) ip=darwin-amd64 ;;
+  Linux-aarch64|Linux-arm64) ip=linux-arm64 ;; *) ip=linux-amd64 ;; esac
+IR="$TMP/ir"; mkdir -p "$IR/stage/ok2" "$IR/rel/v9.9.9" "$IR/stub" "$IR/home"
+printf '#!/bin/sh\nexit 0\n' > "$IR/stage/ok2/ok2"; chmod +x "$IR/stage/ok2/ok2"
+printf '#!/bin/sh\nexit 0\n' > "$IR/stub/cosign"; chmod +x "$IR/stub/cosign"
+( cd "$IR/stage" && tar -czf "$IR/rel/v9.9.9/ok2-v9.9.9-$ip.tar.gz" ok2 )
+h=$( (cd "$IR/rel/v9.9.9" && { sha256sum "ok2-v9.9.9-$ip.tar.gz" 2>/dev/null || shasum -a 256 "ok2-v9.9.9-$ip.tar.gz"; }) | cut -d' ' -f1)
+printf '%s  archives/ok2-v9.9.9-%s.tar.gz\n' "$h" "$ip" > "$IR/rel/v9.9.9/SHA256SUMS"; : > "$IR/rel/v9.9.9/SHA256SUMS.sigstore.json"
+inst() { env -i HOME="$IR/home" PATH="$IR/stub:/usr/bin:/bin:/usr/sbin:/sbin" OK2_VERSION=v9.9.9 \
+  OK2_BASE_URL="file://$IR/rel" OK2_BINDIR="$IR/home/bin" sh "$ROOT/install.sh"; }
+if inst >/dev/null 2>&1 && [ -x "$IR/home/bin/ok2" ]; then ok "installer: flat release layout installs ok2"; else bad "installer: flat release layout does not install"; fi
+rm -rf "$IR/home"; mkdir -p "$IR/home"; printf 'X' >> "$IR/rel/v9.9.9/ok2-v9.9.9-$ip.tar.gz"
+if inst >/dev/null 2>&1 || [ -e "$IR/home/bin/ok2" ]; then bad "installer: tampered archive was installed"; else ok "installer: tampered archive refused"; fi
+rm -rf "$IR/home"; mkdir -p "$IR/home"; printf '%064d  archives/other.tar.gz\n' 0 > "$IR/rel/v9.9.9/SHA256SUMS"
+if inst >/dev/null 2>&1 || [ -e "$IR/home/bin/ok2" ]; then bad "installer: archive without manifest entry was installed"; else ok "installer: archive without manifest entry refused"; fi
+
 echo ""
 echo "TOTAL: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
