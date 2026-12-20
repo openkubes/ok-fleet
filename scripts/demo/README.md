@@ -36,5 +36,6 @@ python3.12 -m venv /tmp/demo-venv
 /tmp/demo-venv/bin/python scripts/demo/banner.py docs/assets
 ```
 
-Use the `ok2` binary from a verified release archive. The banner script writes
+Use the `ok2` binary from a verified release archive. The hero design is the
+owner's; the banner script writes it with the headline "OpenKubes Fleet" as
 `hero-light.svg` and `hero-dark.svg` and, with `resvg-py`, PNG renderings.

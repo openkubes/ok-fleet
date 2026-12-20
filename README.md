@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-    <img alt="OpenKubes Fleet — One Terminal. Any Cluster. See your fleet in motion. Kubernetes, Virtual Machines, GPUs and AI diagnostics. By Kubernauts GmbH." src="docs/assets/hero-light.png" width="100%">
+    <img alt="OpenKubes Fleet — One Terminal. Any Cluster. See your fleet in motion. Kubernetes, Virtual Machines, GPUs, AI. Observe. Understand. Operate. An open-source project by Kubernauts GmbH." src="docs/assets/hero-light.png" width="100%">
   </picture>
 </p>
 
