@@ -1,10 +1,10 @@
-# OK Fleet v1.0.1
+# OK Fleet v1.2.0
 
 One Terminal. Any Cluster. See your fleet in motion.
 
-OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary: no agent, no server component, no cluster-side install.
+OK Fleet is a terminal interface for Kubernetes fleets. It opens Pods from the active kubeconfig context, keeps fleet connection and health in a persistent sidebar, shows the live topology of every connected cluster, its KubeVirt virtual machines and GPUs, explains problems with evidence-based diagnostics, and lets you inspect workloads, stream logs, review events and start a Pod or Service port forward. It is a single standalone binary (`ok2`): no agent, no server component, no cluster-side install. It reads your clusters read-only.
 
-OK Fleet v1.0.1 adds read-only KubeVirt virtual machine visibility (`:vms`, `:vm-topology`) to the first public release v1.0.0 (CLI `ok2`, Apache-2.0). It was accepted personally on a live KubeVirt cluster with a dedicated read-only identity; see the [Run 8 acceptance result](docs/run-8/02-LIVE-ACCEPTANCE.md) and [v1.0.1 release notes](docs/run-8/01-RELEASE-NOTES.md). Run 7 added Live Topology and the Topology Demo ([acceptance](docs/run-7/06-GATE-B-RESULT.md), [v1.0.0 release notes](docs/run-7/07-RELEASE-NOTES.md)); earlier functionality is unchanged and covered by its regression tests. [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md) · [VM visibility design](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
+v1.2.0 is the first public release (Apache-2.0, published by Kubernauts GmbH). Some capabilities are **experimental** — see [Capability maturity](docs/release/CAPABILITY-MATURITY.md) before relying on them. [Release notes](docs/release/RELEASE-NOTES-v1.2.0.md) · [Product specification](docs/discovery/00-PRODUCT-SPECIFICATION.md) · [Architecture](docs/discovery/02-ADR-001-ARCHITECTURE.md) · [Live topology ADR](docs/run-7/02-ADR-002-LIVESOURCE-WATCHES.md)
 
 ## Work in the terminal
 
@@ -35,17 +35,19 @@ To follow a workload, select its namespace, highlight the Pod, then press `l` an
 
 ## Install
 
-Every channel installs the same reproducible, signed v1.0.1 bytes. The commands work once the owner has published the signed v1.0.1 release.
+Every channel installs the same reproducible v1.2.0 binaries, listed in a `SHA256SUMS` manifest that is signed with Sigstore (keyless cosign, one exact GitHub Actions identity) and published with SBOMs and build-provenance attestations.
 
 | Channel | Command |
 | --- | --- |
-| Installer (macOS, Linux, WSL2) | `curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.0.1/install.sh \| OK2_VERSION=v1.0.1 sh` |
+| Installer (macOS, Linux, WSL2) | `curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.2.0/install.sh \| OK2_VERSION=v1.2.0 sh` |
 | Homebrew (macOS, Linux) | `brew tap openkubes/tap && brew install ok-fleet` |
-| Debian, Ubuntu | `sudo dpkg -i ok-fleet_1.0.1_amd64.deb` (or `_arm64`) |
-| Fedora, RHEL | `sudo rpm -i ok-fleet-1.0.1-1.x86_64.rpm` (or `.aarch64`) |
-| Archive | `ok2-v1.0.1-<os>-<arch>.tar.gz` for darwin or linux, amd64 or arm64 |
+| Debian, Ubuntu | `sudo dpkg -i ok-fleet_1.2.0_amd64.deb` (or `_arm64`) |
+| Fedora, RHEL | `sudo rpm -i ok-fleet-1.2.0-1.x86_64.rpm` (or `.aarch64`) |
+| Archive | `ok2-v1.2.0-<os>-<arch>.tar.gz` for darwin or linux, amd64 or arm64 |
 
-The installer requires `cosign`. It refuses to install unless both the keyless signature over `SHA256SUMS` (one exact GitHub Actions identity) and the archive checksum verify. It installs `ok2` rootless into `~/.local/bin` and never overwrites an unrelated `ok2` already on your PATH. For packages and archives, download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the release and run `scripts/release/verify.sh <download-dir>` before installing. Then run `ok2 --help`.
+The installer requires `cosign`. It refuses to install unless both the signature over `SHA256SUMS` and the archive checksum verify, installs `ok2` rootless into `~/.local/bin` and never overwrites an unrelated `ok2` on your PATH. For packages and archives, download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the release and run `scripts/release/verify.sh <download-dir>` first. Then run `ok2 --help`.
+
+**macOS:** the binaries are **not** Apple Developer ID signed or notarized yet. The Apple silicon (arm64) binary carries an ad-hoc signature, the Intel (amd64) binary is unsigned. Installed with the installer or Homebrew they run normally; an archive downloaded with a web browser is blocked by Gatekeeper until you verify it and remove the quarantine attribute. Details and verification commands: [Verifying releases and macOS](docs/release/VERIFYING-AND-MACOS.md).
 
 ## Build and verify
 
@@ -170,7 +172,9 @@ KubeVirt is detected automatically; a cluster without it says *KubeVirt not dete
 
 The VM views need `get`, `list` and `watch` on Nodes, Pods, `kubevirt.io` VirtualMachines and VirtualMachineInstances, `list` on `kubevirt.io` KubeVirts, and `list` on `metrics.k8s.io` nodes and Pods. Guest metrics additionally need the optional elevated read `get pods/proxy` in the KubeVirt namespace. [Read-only RBAC](docs/run-8/ok-fleet-vm-readonly-rbac.yaml) · [Design and metric semantics](docs/run-8/00-KUBEVIRT-VM-VISIBILITY.md)
 
-## GPUs (NVIDIA, HAMi)
+## GPUs (NVIDIA, HAMi) — experimental
+
+> **Experimental.** GPU resources and allocations were reviewed on one cluster only; DCGM and HAMi telemetry, MIG, time-slicing and GPU passthrough are covered by simulated tests, not live clusters. See [Capability maturity](docs/release/CAPABILITY-MATURITY.md).
 
 Run `:gpu-topology` to see the GPU hosts of every connected cluster: each host's advertised GPU resources (`nvidia.com/gpu`, MIG profiles, shared GPUs, HAMi shares, KubeVirt passthrough devices) with how much is allocated and to which Pods or VMs, and the physical GPUs identified by an NVIDIA DCGM exporter or HAMi with their measured utilization, VRAM, temperature and power. Run `:gpus` for the same items as a table; `v` switches, Enter opens details.
 
@@ -182,7 +186,7 @@ The GPU views need `get`, `list` and `watch` on Nodes and Pods, and `list` on `n
 
 Run `:diagnose` for evidence-based findings across the connected fleet: nodes, workloads, Services, KubeVirt VMs and GPUs — including a tenant cluster's node correlated with the VM it runs on in another cluster. Every finding lists its observed evidence and read-only next steps (`kubectl get/describe/logs`) that you can copy with `1`–`9`; OK Fleet never runs them. What could not be observed is listed as a coverage gap, never as healthy.
 
-An AI explanation is optional and off by default: `--ai-provider ollama --ai-model MODEL` (loopback only; reach an in-cluster Ollama through a port-forward) or `--ai-provider anthropic` (API key from `ANTHROPIC_API_KEY` or `--ai-key-env`). Press `a` on a finding to preview exactly what would be sent — by default with pseudonymized names (`--ai-share findings`); nothing is sent until you press Enter. Answers are marked unverified and checked for their evidence citations. [Design and data boundaries](docs/run-10/01-DIAGNOSTICS.md)
+An AI explanation is optional and off by default: `--ai-provider ollama --ai-model MODEL` (loopback only; reach an in-cluster Ollama through a port-forward) or `--ai-provider anthropic` (**experimental**: tested against a simulated API only; API key from `ANTHROPIC_API_KEY` or `--ai-key-env`). Press `a` on a finding to preview exactly what would be sent — by default with pseudonymized names (`--ai-share findings`); nothing is sent until you press Enter. Answers are marked unverified and checked for their evidence citations. [Design and data boundaries](docs/run-10/01-DIAGNOSTICS.md)
 
 Press `!` (or run `:shell`) to open your local shell in the same terminal after a confirmation; exit it to return to the same view. That shell is a local operator session outside OK Fleet's read-only protection: commands you run there use your own credentials.
 
