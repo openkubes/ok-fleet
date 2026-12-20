@@ -19,7 +19,7 @@ head `integration/v1.2.0`; `tooling_sha` = the merge commit of PR #10 on `main`
 | 6 | Sign | `gh workflow run "ok2 release (gated)" -R openkubes/ok-fleet -r main -f app_sha=ddef0c14c41fad519da58652c9e970a7da38b04a -f tooling_sha=M -f apple_signed=false -f authorize_signing=true` | attestation and cosign succeed (public Rekor entry); artifacts `ok2-release-candidate`, `ok2-signed-manifest` |
 | 7 | Verify candidate | [Installation verification plan](INSTALL-VERIFICATION-PLAN-v1.2.0.md), stage A | all checks pass |
 | 8 | Tag | `git tag -a v1.2.0 M -m "OK Fleet v1.2.0"`; `git push origin v1.2.0` | tag on `M` |
-| 9 | Release | `gh release create v1.2.0 -R openkubes/ok-fleet --verify-tag --title "OK Fleet v1.2.0" -F docs/release/RELEASE-NOTES-v1.2.0.md <archives> <packages> <sboms> SHA256SUMS SHA256SUMS.sigstore.json` (not pre-release) | asset digests = signed `SHA256SUMS` |
+| 9 | Release | `gh release create v1.2.0 -R openkubes/ok-fleet --verify-tag --title "OK Fleet v1.2.0" -F docs/release/RELEASE-NOTES-v1.2.0.md archives/* packages/* sbom/* SHA256SUMS SHA256SUMS.sigstore.json` from the signed candidate (flat asset names = file names; not pre-release); then check every README download link returns the signed bytes | asset digests = signed `SHA256SUMS` |
 | 10 | Homebrew | create `openkubes/homebrew-tap` (public); `sh scripts/release/formula.sh <release-dir> v1.2.0` → `Formula/ok-fleet.rb`; push | `brew install ok-fleet` works |
 | 11 | Verify release | installation verification plan, stage B | all checks pass |
 | 12 | Record | evidence, release URL, Rekor log index, attestation IDs → `~/Engineering-Evidence/ok-fleet/v1.2.0-release/` | archived |

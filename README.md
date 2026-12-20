@@ -15,6 +15,62 @@
   <a href="docs/assets/demo/ok2-demo.mp4">MP4 version</a> · <a href="scripts/demo/README.md">How the demo is recorded</a>
 </sub></p>
 
+## Download & Install
+
+Prebuilt, reproducible `ok2` v1.2.0 binaries — no build from source needed. Every file is listed in a [`SHA256SUMS`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/SHA256SUMS) manifest with a keyless [Sigstore signature](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/SHA256SUMS.sigstore.json). [All v1.2.0 release assets](https://github.com/openkubes/ok-fleet/releases/tag/v1.2.0)
+
+| Platform | Download |
+| --- | --- |
+| macOS Apple Silicon | [`ok2-v1.2.0-darwin-arm64.tar.gz`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok2-v1.2.0-darwin-arm64.tar.gz) |
+| macOS Intel | [`ok2-v1.2.0-darwin-amd64.tar.gz`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok2-v1.2.0-darwin-amd64.tar.gz) |
+| Linux AMD64 | [`ok2-v1.2.0-linux-amd64.tar.gz`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok2-v1.2.0-linux-amd64.tar.gz) |
+| Linux ARM64 | [`ok2-v1.2.0-linux-arm64.tar.gz`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok2-v1.2.0-linux-arm64.tar.gz) |
+| Debian, Ubuntu (DEB) | [`ok-fleet_1.2.0_amd64.deb`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok-fleet_1.2.0_amd64.deb) · [`ok-fleet_1.2.0_arm64.deb`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok-fleet_1.2.0_arm64.deb) |
+| Fedora, RHEL (RPM) | [`ok-fleet-1.2.0-1.x86_64.rpm`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok-fleet-1.2.0-1.x86_64.rpm) · [`ok-fleet-1.2.0-1.aarch64.rpm`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/ok-fleet-1.2.0-1.aarch64.rpm) |
+| Verification | [`SHA256SUMS`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/SHA256SUMS) · [`SHA256SUMS.sigstore.json`](https://github.com/openkubes/ok-fleet/releases/download/v1.2.0/SHA256SUMS.sigstore.json) · CycloneDX SBOMs on the [release page](https://github.com/openkubes/ok-fleet/releases/tag/v1.2.0) |
+
+**Homebrew** (macOS, Linux) — formula `ok-fleet`, command `ok2`:
+
+```sh
+brew tap openkubes/tap
+brew install ok-fleet
+```
+
+**Installer** (macOS, Linux, WSL2) — needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/); verifies the signature and checksum, installs rootless into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.2.0/install.sh | OK2_VERSION=v1.2.0 sh
+```
+
+**Manual download and verification** (example: Linux AMD64; on macOS use `shasum -a 256` for `sha256sum`):
+
+```sh
+base=https://github.com/openkubes/ok-fleet/releases/download/v1.2.0
+curl -fsSL -O "$base/ok2-v1.2.0-linux-amd64.tar.gz" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sigstore.json"
+cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
+  --certificate-identity https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+grep -qx "$(sha256sum ok2-v1.2.0-linux-amd64.tar.gz | cut -d' ' -f1)  archives/ok2-v1.2.0-linux-amd64.tar.gz" SHA256SUMS \
+  && echo "checksum OK" || echo "CHECKSUM MISMATCH - do not install"
+tar -xzf ok2-v1.2.0-linux-amd64.tar.gz
+mkdir -p ~/.local/bin && install -m 0755 ok2/ok2 ~/.local/bin/ok2
+```
+
+For DEB/RPM, check the package the same way (manifest entry `packages/<file>`), then `sudo dpkg -i ok-fleet_1.2.0_amd64.deb` or `sudo rpm -i ok-fleet-1.2.0-1.x86_64.rpm`. With a clone of this repository, `sh scripts/release/verify.sh <download-dir>` checks the signature and every downloaded file at once.
+
+**macOS:** the binaries are not Apple Developer ID signed or notarized yet (Apple silicon: ad-hoc signature; Intel: unsigned). Homebrew, the installer and `curl` downloads run normally; an archive downloaded with a web browser is quarantined by Gatekeeper — verify it, then `xattr -d com.apple.quarantine ok2/ok2`. Details: [Verifying releases and macOS](docs/release/VERIFYING-AND-MACOS.md).
+
+**Quick start:**
+
+```sh
+ok2 --help                              # usage
+ok2                                     # opens with your current kubeconfig context
+ok2 config init                         # optional: a persistent fleet of clusters
+ok2 config add --auto-connect prod ~/.kube/prod.yaml
+```
+
+In the terminal: `o` fleet overview · `:topology` · `:vms` · `:gpus` · `:diagnose` · `!` operator shell · `?` help · `q` quit. OpenKubes Fleet only reads your clusters.
+
 # OpenKubes Fleet
 
 One Terminal. Any Cluster. See your fleet in motion.
@@ -50,21 +106,6 @@ The header shows the selected target, resource and namespace. The left pane list
 
 To follow a workload, select its namespace, highlight the Pod, then press `l` and Enter. In the log view, `f` toggles follow mode, `/` filters the buffered lines and `p` pauses scrolling. Use Left and Right in a resource table to reach columns outside the viewport. The interface adapts when you resize the terminal and supports light, dark and monochrome display.
 
-## Install
-
-Every channel installs the same reproducible v1.2.0 binaries, listed in a `SHA256SUMS` manifest that is signed with Sigstore (keyless cosign, one exact GitHub Actions identity) and published with SBOMs and build-provenance attestations.
-
-| Channel | Command |
-| --- | --- |
-| Installer (macOS, Linux, WSL2) | `curl -fsSL https://raw.githubusercontent.com/openkubes/ok-fleet/v1.2.0/install.sh \| OK2_VERSION=v1.2.0 sh` |
-| Homebrew (macOS, Linux) | `brew tap openkubes/tap && brew install ok-fleet` |
-| Debian, Ubuntu | `sudo dpkg -i ok-fleet_1.2.0_amd64.deb` (or `_arm64`) |
-| Fedora, RHEL | `sudo rpm -i ok-fleet-1.2.0-1.x86_64.rpm` (or `.aarch64`) |
-| Archive | `ok2-v1.2.0-<os>-<arch>.tar.gz` for darwin or linux, amd64 or arm64 |
-
-The installer requires `cosign`. It refuses to install unless both the signature over `SHA256SUMS` and the archive checksum verify, installs `ok2` rootless into `~/.local/bin` and never overwrites an unrelated `ok2` on your PATH. For packages and archives, download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the release and run `scripts/release/verify.sh <download-dir>` first. Then run `ok2 --help`.
-
-**macOS:** the binaries are **not** Apple Developer ID signed or notarized yet. The Apple silicon (arm64) binary carries an ad-hoc signature, the Intel (amd64) binary is unsigned. Installed with the installer or Homebrew they run normally; an archive downloaded with a web browser is blocked by Gatekeeper until you verify it and remove the quarantine attribute. Details and verification commands: [Verifying releases and macOS](docs/release/VERIFYING-AND-MACOS.md).
 
 ## Build and verify
 
