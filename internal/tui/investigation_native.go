@@ -48,6 +48,25 @@ type nativeDiagnosticsIdentity struct {
 	expiry    time.Time
 }
 
+type nativeInvestigationClient struct {
+	*investigationHTTPS
+	nativeIdentity *nativeDiagnosticsIdentity
+}
+
+func (c *nativeInvestigationClient) prepare(ctx context.Context, selection investigationSelection, original investigationBinding) (investigationBinding, error) {
+	if current, ok := c.bind(selection); !ok || current != original {
+		return investigationBinding{}, errors.New("The native diagnostics session changed.")
+	}
+	if _, err := c.nativeIdentity.acquire(ctx); err != nil {
+		return investigationBinding{}, err
+	}
+	current, ok := c.bind(selection)
+	if !ok || current.target != original.target {
+		return investigationBinding{}, errors.New("The native diagnostics target changed.")
+	}
+	return current, nil
+}
+
 // EnableLocalDiagnostics binds the approved private lab route to the existing
 // public UAM client. Profiles specify scope and trust only, never credentials.
 func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
@@ -67,7 +86,7 @@ func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	m.diagnostics = client
+	m.diagnostics = &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity}
 	return nil
 }
 
@@ -136,13 +155,19 @@ func (n *nativeDiagnosticsIdentity) bound(selection investigationSelection) (inv
 }
 
 func (n *nativeDiagnosticsIdentity) bearer(ctx context.Context, selection investigationSelection, binding investigationBinding) (string, error) {
-	if current, ok := n.bind(selection); !ok || current != binding {
-		return "", errors.New("The native diagnostics session changed.")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	current, ok := n.bound(selection)
+	if ctx.Err() != nil || !ok || current != binding || !time.Now().Before(n.expiry) {
+		return "", errors.New("The native diagnostics session is unavailable.")
 	}
-	return n.acquire(ctx)
+	return n.token, nil
 }
 
 func (n *nativeDiagnosticsIdentity) acquire(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if !n.acquiring.TryLock() {
 		return "", errors.New("A native UAM sign-in is already in progress.")
 	}
@@ -206,13 +231,12 @@ func (n *nativeDiagnosticsIdentity) acquire(ctx context.Context) (string, error)
 		claims.Session == "" || claims.Expires-claims.Issued != 60 || time.Now().Unix() >= claims.Expires {
 		return "", errors.New(unavailable)
 	}
-	// The facade validates the JWT signature and exact operation and target.
-	// These local claim checks keep the TUI bound to the original native session.
+	// This runs only before binding a request. The facade validates the JWT
+	// signature and target. A bound request can never refresh or change sessions.
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if ctx.Err() != nil || n.session != "" && n.session != claims.Session {
-		n.sub, n.session, n.token, n.expiry = "", "", "", time.Time{}
-		return "", errors.New("The native diagnostics session changed. Sign in again from a new OK2 session.")
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	n.sub, n.session, n.token, n.expiry = claims.Subject, claims.Session, token, time.Unix(claims.Expires, 0)
 	return token, nil

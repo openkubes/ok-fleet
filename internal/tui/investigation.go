@@ -30,7 +30,13 @@ type investigationClient interface {
 	investigate(context.Context, investigationSelection, investigationBinding) (investigationResponse, error)
 }
 
+// Native sign-in completes before an investigation is bound to the renewed session.
+type investigationPreparer interface {
+	prepare(context.Context, investigationSelection, investigationBinding) (investigationBinding, error)
+}
+
 type investigationView struct {
+	preparing bool
 	selection investigationSelection
 	binding   investigationBinding
 	ctx       context.Context
@@ -38,6 +44,12 @@ type investigationView struct {
 	started   time.Time
 	report    investigationReport
 	message   string
+}
+
+type investigationPrepared struct {
+	view    *investigationView
+	binding investigationBinding
+	err     error
 }
 
 type investigationReply struct {
@@ -69,8 +81,38 @@ func (m *Model) startInvestigation() tea.Cmd {
 	v := &investigationView{
 		selection: selection, binding: binding, ctx: ctx, cancel: cancel, started: m.now(),
 	}
-	client := m.diagnostics
 	m.investigation, m.screen, m.scroll = v, investigationScreen, 0
+	if preparer, ok := m.diagnostics.(investigationPreparer); ok {
+		v.preparing = true
+		return func() tea.Msg {
+			prepared, err := preparer.prepare(ctx, selection, binding)
+			return investigationPrepared{view: v, binding: prepared, err: err}
+		}
+	}
+	return runInvestigation(m.diagnostics, v)
+}
+
+func (m *Model) completeInvestigationPreparation(reply investigationPrepared) tea.Cmd {
+	v := m.investigation
+	if v == nil || v != reply.view || !v.preparing || v.ctx.Err() != nil {
+		return nil
+	}
+	selection, binding, ok := m.boundInvestigation()
+	if !ok || selection != v.selection || binding.target != v.binding.target {
+		m.closeInvestigation()
+		return nil
+	}
+	if reply.err != nil || reply.binding != binding {
+		v.message = "Diagnostics sign-in could not be completed. Press Esc and try again."
+		v.cancel()
+		return nil
+	}
+	v.binding, v.preparing = binding, false
+	return runInvestigation(m.diagnostics, v)
+}
+
+func runInvestigation(client investigationClient, v *investigationView) tea.Cmd {
+	ctx, selection, binding := v.ctx, v.selection, v.binding
 	return func() tea.Msg {
 		if err := ctx.Err(); err != nil {
 			return investigationReply{view: v, err: err}
@@ -95,7 +137,7 @@ func (m *Model) checkInvestigation() {
 		return
 	}
 	selection, binding, ok := m.boundInvestigation()
-	if !ok || selection != v.selection || binding != v.binding {
+	if !ok || selection != v.selection || binding.target != v.binding.target || (!v.preparing && binding != v.binding) {
 		m.closeInvestigation()
 		return
 	}
@@ -106,7 +148,7 @@ func (m *Model) checkInvestigation() {
 
 func (m *Model) applyInvestigation(reply investigationReply) {
 	v := m.investigation
-	if v == nil || v != reply.view || v.ctx.Err() != nil || v.report.InvocationID != "" || v.message != "" {
+	if v == nil || v != reply.view || v.preparing || v.ctx.Err() != nil || v.report.InvocationID != "" || v.message != "" {
 		return
 	}
 	defer v.cancel()

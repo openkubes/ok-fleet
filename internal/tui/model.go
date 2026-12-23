@@ -210,6 +210,8 @@ func (m *Model) schedule() tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer m.checkInvestigation()
 	switch msg := msg.(type) {
+	case investigationPrepared:
+		return m, m.completeInvestigationPreparation(msg)
 	case investigationReply:
 		m.checkInvestigation()
 		m.applyInvestigation(msg)
