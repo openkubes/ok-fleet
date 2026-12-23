@@ -50,7 +50,7 @@ func (m *Model) boundInvestigation() (investigationSelection, investigationBindi
 	collection, key, selected := m.selectedObject()
 	fleetID := m.activeID()
 	if m.diagnostics == nil || !selected || fleetID == (fleet.ID{}) ||
-		(collection.Kind != resource.Deployments && collection.Kind != resource.Services) {
+		collection.Kind != resource.Deployments {
 		return investigationSelection{}, investigationBinding{}, false
 	}
 	selection := investigationSelection{fleet: fleetID, kind: collection.Kind, key: key}

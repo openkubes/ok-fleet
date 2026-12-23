@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/app"
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/query"
 	"github.com/openkubes/ok-fleet/internal/resource"
@@ -312,5 +314,89 @@ func TestInvestigationNarrowViewAndNavigation(t *testing.T) {
 	m.Update(key(tea.KeyEscape))
 	if m.screen != dashboard || m.investigation != nil {
 		t.Fatal("Escape did not return to workload")
+	}
+}
+
+func TestInvestigationRequiresExactDeploymentBinding(t *testing.T) {
+	for name, change := range map[string]func(*Model, *investigationFixtureClient){
+		"same-named service": func(m *Model, c *investigationFixtureClient) {
+			m.browser.collection.Kind, c.selection.kind = resource.Services, resource.Services
+		},
+		"different namespace": func(_ *Model, c *investigationFixtureClient) {
+			c.binding.target.Namespace = "other-namespace"
+		},
+		"different name": func(_ *Model, c *investigationFixtureClient) {
+			c.binding.target.Workload = "other-deployment"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, client := investigationModel(t)
+			m.diagnostics = client
+			change(m, client)
+			m.command.SetValue("investigate")
+			if len(m.commands()) != 0 || m.startInvestigation() != nil {
+				t.Fatal("an unsupported or mismatched workload offered investigation")
+			}
+		})
+	}
+}
+
+func TestInvestigationRejectsOnlyStaleGeneration(t *testing.T) {
+	response := investigationFixture(t, nil)
+	now := investigationTime.Add(3 * time.Second)
+	if _, err := acceptInvestigation(response, investigationA, investigationTime, now); err != nil {
+		t.Fatalf("control response was not valid: %v", err)
+	}
+	if _, err := acceptInvestigation(response, investigationA, now, now); err == nil {
+		t.Fatal("accepted a response generated before this investigation")
+	}
+}
+
+func TestInvestigationRequestHasBoundedDeadline(t *testing.T) {
+	m, client := investigationModel(t)
+	m.diagnostics = client
+	start := time.Now()
+	cmd := m.startInvestigation()
+	deadline, ok := m.investigation.ctx.Deadline()
+	if end := time.Now(); !ok || deadline.Before(start.Add(300*time.Second)) || deadline.After(end.Add(300*time.Second)) {
+		t.Fatalf("expected a 300-second bound, got deadline %v (present %t)", deadline, ok)
+	}
+	m.Close()
+	if msg := cmd().(investigationReply); msg.err == nil {
+		t.Fatal("closed investigation started work")
+	}
+}
+
+func TestInvestigationRediscoveryCancelsEvenWhenSelectionSurvives(t *testing.T) {
+	m, client := investigationModel(t)
+	api, _ := contextServer(t, "fixture-discovery")
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	contextSource(t, api, path, "token: fixture-discovery")
+	m.app = app.New(fleet.Inputs{Files: []string{path}})
+	catalog, err := m.app.Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := catalog.Active()
+	m.fleetRows[0], client.selection.fleet = entry, entry.ID
+	m.discoverySeq = 1
+	m.diagnostics = client
+	reply := m.startInvestigation()()
+	ctx := m.investigation.ctx
+	m.Update(discovered{sequence: 1, catalog: catalog})
+	m.Update(reply)
+	if m.activeID() != entry.ID || ctx.Err() != context.Canceled || m.investigation != nil {
+		t.Fatal("rediscovery did not cancel the retained selection's old investigation")
+	}
+}
+
+func TestInvestigationControlCCancelsBeforeQuit(t *testing.T) {
+	m, client := investigationModel(t)
+	m.diagnostics = client
+	m.startInvestigation()
+	ctx := m.investigation.ctx
+	_, command := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if command == nil || ctx.Err() != context.Canceled || m.investigation != nil {
+		t.Fatal("Ctrl+C did not cancel before returning the quit command")
 	}
 }

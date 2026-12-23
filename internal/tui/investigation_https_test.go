@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openkubes/ok-fleet/internal/resource"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -272,5 +274,32 @@ func TestInvestigationHTTPSDoesNotPublishAfterIdentityRevocation(t *testing.T) {
 	}
 	if m.investigation != nil || m.screen != dashboard || strings.Contains(m.View().Content, "CrashLoopBackOff") {
 		t.Fatal("UI retained the revoked identity's result")
+	}
+}
+
+func TestInvestigationHTTPSBindsDeploymentAndSessionEpoch(t *testing.T) {
+	_, fixture := investigationModel(t)
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}))
+	t.Cleanup(server.Close)
+
+	client, identity := fixtureInvestigationHTTPS(t, fixture, server)
+	service := fixture.selection
+	service.kind = resource.Services
+	identity.selection = service
+	if _, err := client.investigate(t.Context(), service, fixture.binding); err == nil || identity.tokens.Load() != 0 {
+		t.Fatal("a Service reached credential acquisition")
+	}
+
+	identity.selection = fixture.selection
+	identity.token = func(context.Context) (string, error) {
+		identity.binding.session = "different-session-epoch"
+		return "test-native-credential", nil
+	}
+	if _, err := client.investigate(t.Context(), fixture.selection, fixture.binding); err == nil ||
+		identity.tokens.Load() != 1 || calls.Load() != 0 {
+		t.Fatal("an otherwise identical binding from a different session reached HTTPS")
 	}
 }

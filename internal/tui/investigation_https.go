@@ -13,9 +13,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/openkubes/ok-fleet/internal/resource"
 )
 
-const investigationTimeout = 45 * time.Second
+const investigationTimeout = 300 * time.Second
 
 // An approved native UAM integration must supply both checks. bearer must
 // honor ctx and issue or retrieve a current diagnostics-audience credential
@@ -111,7 +113,7 @@ func (c *investigationHTTPS) investigate(ctx context.Context, selection investig
 
 func (c *investigationHTTPS) matches(selection investigationSelection, binding investigationBinding) bool {
 	current, ok := c.bind(selection)
-	return ok && current == binding && binding.session != "" && binding.target.Cluster != "" &&
+	return ok && current == binding && selection.kind == resource.Deployments && binding.session != "" && binding.target.Cluster != "" &&
 		selection.key.UID != "" && binding.target.Namespace != "" && binding.target.Namespace == selection.key.Namespace &&
 		binding.target.Workload != "" && binding.target.Workload == selection.key.Name
 }
