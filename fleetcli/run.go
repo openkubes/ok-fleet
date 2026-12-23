@@ -33,7 +33,6 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	flags := flag.NewFlagSet("fleet", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "Fleet configuration file")
-	diagnosticsProfile := flags.String("diagnostics-profile", "", "Qualified local diagnostics profile")
 	flags.Func("kubeconfig", "Approved kubeconfig file, repeatable", func(s string) error {
 		if s == "" {
 			return errors.New("empty path")
@@ -90,7 +89,6 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(output, productName+" · One Terminal. Any Cluster.")
 		fmt.Fprintln(output, "  --config FILE              Fleet configuration (default ~/.config/ok2/config.yaml)")
-		fmt.Fprintln(output, "  --diagnostics-profile FILE  Use the qualified local diagnostics route")
 		fmt.Fprintln(output, "  config COMMAND             init, add, list, remove or validate")
 		fmt.Fprintln(output, "  --kubeconfig FILE          Add a configured kubeconfig file (repeatable, in precedence order)")
 		fmt.Fprintln(output, "  --directory DIR            Scan the immediate entries of an approved directory")
@@ -146,11 +144,6 @@ func Run(ctx context.Context, args []string, input io.Reader, output io.Writer, 
 	model.SetASCII(*ascii || asciiLocale())
 	model.SetBranding(!*noBranding)
 	defer model.Close()
-	if *diagnosticsProfile != "" {
-		if err := model.EnableLocalDiagnostics(ctx, *diagnosticsProfile); err != nil {
-			return err
-		}
-	}
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
 	if _, err := program.Run(); err != nil && ctx.Err() == nil {
 		return errors.New("Could not run the terminal interface.")
