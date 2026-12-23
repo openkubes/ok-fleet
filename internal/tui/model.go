@@ -156,6 +156,9 @@ func (m *Model) discover() tea.Cmd {
 
 func (m *Model) Close() {
 	m.closeInvestigation()
+	if c, ok := m.diagnostics.(*nativeInvestigationClient); ok {
+		c.close()
+	}
 	m.discoverySeq++
 	m.stopOpening()
 	m.closeOperation()

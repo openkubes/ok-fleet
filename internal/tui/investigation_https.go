@@ -20,8 +20,8 @@ import (
 const investigationTimeout = 300 * time.Second
 
 // An approved native UAM integration must supply both checks. bearer must
-// honor ctx and issue or retrieve a current diagnostics-audience credential
-// for this exact binding. The transport never loads credential material.
+// honor ctx and retrieve a current diagnostics-audience credential for this
+// exact binding without changing the session.
 type investigationIdentity interface {
 	bind(investigationSelection) (investigationBinding, bool)
 	bearer(context.Context, investigationSelection, investigationBinding) (string, error)
@@ -30,6 +30,7 @@ type investigationIdentity interface {
 type investigationHTTPS struct {
 	identity investigationIdentity
 	endpoint string
+	timeout  time.Duration
 	client   http.Client
 }
 
@@ -46,6 +47,7 @@ func newInvestigationHTTPS(origin string, roots *x509.CertPool, identity investi
 	return &investigationHTTPS{
 		identity: identity,
 		endpoint: parsed.String(),
+		timeout:  investigationTimeout,
 		client: http.Client{
 			// A dedicated transport has no environment proxy or Kubernetes credentials.
 			Transport: &http.Transport{
@@ -72,7 +74,7 @@ func (c *investigationHTTPS) investigate(ctx context.Context, selection investig
 	if ctx.Err() != nil || !c.matches(selection, binding) {
 		return investigationResponse{}, denied
 	}
-	ctx, cancel := context.WithTimeout(ctx, investigationTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	token, err := c.identity.bearer(ctx, selection, binding)

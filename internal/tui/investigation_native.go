@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/base64"
@@ -10,15 +9,15 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/openkubes/ok-fleet/internal/fleet"
 	"github.com/openkubes/ok-fleet/internal/resource"
+	"golang.org/x/oauth2"
 )
 
 const nativeDiagnosticsOrigin = "https://localhost:58427"
@@ -37,27 +36,90 @@ type nativeDiagnosticsTarget struct {
 	Source, Context, UID, Cluster, Namespace, Workload string
 }
 
+const nativeSessionLifetime = time.Hour
+
+var errNativeSessionEnded = errors.New("The diagnostics session ended. Start a new OK2 session.")
+
 type nativeDiagnosticsIdentity struct {
-	profile   nativeDiagnosticsProfile
-	helper    string
-	acquiring sync.Mutex
-	mu        sync.Mutex
-	sub       string
-	session   string
-	token     string
-	expiry    time.Time
+	profile      nativeDiagnosticsProfile
+	authenticate func(context.Context, *oauth2.Token) (*oauth2.Token, error)
+	mu           sync.Mutex
+	renewing     chan struct{}
+	closed       bool
+	sub          string
+	session      string
+	token        *oauth2.Token
+	expiry       time.Time
 }
 
 type nativeInvestigationClient struct {
 	*investigationHTTPS
 	nativeIdentity *nativeDiagnosticsIdentity
+	lifetime       context.Context
+	endSession     context.CancelFunc
+}
+
+func (c *nativeInvestigationClient) sessionEnded() bool {
+	return c.lifetime != nil && c.lifetime.Err() != nil
+}
+
+func (c *nativeInvestigationClient) close() {
+	if c.endSession != nil {
+		c.endSession()
+	}
+	c.nativeIdentity.mu.Lock()
+	defer c.nativeIdentity.mu.Unlock()
+	c.nativeIdentity.closed = true
+	c.nativeIdentity.sub, c.nativeIdentity.session, c.nativeIdentity.token = "", "", nil
+}
+
+func (c *nativeInvestigationClient) keepSessionAlive() {
+	defer c.close()
+	ticks := time.NewTicker(15 * time.Second)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-c.lifetime.Done():
+			return
+		case <-ticks.C:
+			if _, err := c.nativeIdentity.acquire(c.lifetime, c.lifetime); errors.Is(err, errNativeSessionEnded) {
+				return
+			}
+		}
+	}
+}
+
+func (c *nativeInvestigationClient) investigate(ctx context.Context, selection investigationSelection, binding investigationBinding) (investigationResponse, error) {
+	if c.lifetime == nil {
+		return c.investigationHTTPS.investigate(ctx, selection, binding)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(c.lifetime, cancel)
+	defer stop()
+	if c.sessionEnded() {
+		return investigationResponse{}, errNativeSessionEnded
+	}
+	return c.investigationHTTPS.investigate(ctx, selection, binding)
 }
 
 func (c *nativeInvestigationClient) prepare(ctx context.Context, selection investigationSelection, original investigationBinding) (investigationBinding, error) {
 	if current, ok := c.bind(selection); !ok || current != original {
 		return investigationBinding{}, errors.New("The native diagnostics session changed.")
 	}
-	if _, err := c.nativeIdentity.acquire(ctx); err != nil {
+	// A dispatched refresh may rotate the one-time refresh token. Let that
+	// exchange finish for this session even if the user dismisses this view.
+	exchange := ctx
+	if c.lifetime != nil {
+		exchange = c.lifetime
+	}
+	if _, err := c.nativeIdentity.acquire(ctx, exchange); err != nil {
+		if errors.Is(err, errNativeSessionEnded) {
+			c.close()
+		}
+		return investigationBinding{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return investigationBinding{}, err
 	}
 	current, ok := c.bind(selection)
@@ -74,20 +136,42 @@ func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	helper, err := exec.LookPath("kubectl-oidc_login")
+	authenticate, err := nativeTokenSource(profile)
 	if err != nil {
-		return errors.New("The existing kubectl oidc-login credential helper is required.")
+		return err
 	}
-	identity := &nativeDiagnosticsIdentity{profile: profile, helper: helper}
-	if _, err := identity.acquire(ctx); err != nil {
+	identity := &nativeDiagnosticsIdentity{profile: profile, authenticate: authenticate}
+	timeout, err := nativeExecutionTimeout(os.Getenv("AGENT_TIMEOUT_SECONDS"))
+	if err != nil {
+		return err
+	}
+	signIn, stopSignIn := context.WithTimeout(ctx, 2*time.Minute)
+	defer stopSignIn()
+	if _, err := identity.acquire(signIn, signIn); err != nil {
 		return err
 	}
 	client, err := newInvestigationHTTPS(profile.Origin, roots, identity)
 	if err != nil {
 		return err
 	}
-	m.diagnostics = &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity}
+	client.timeout, client.client.Timeout = timeout, timeout
+	lifetime, cancel := context.WithTimeout(ctx, nativeSessionLifetime)
+	native := &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity,
+		lifetime: lifetime, endSession: cancel}
+	m.diagnostics = native
+	go native.keepSessionAlive()
 	return nil
+}
+
+func nativeExecutionTimeout(value string) (time.Duration, error) {
+	if value == "" {
+		return investigationTimeout, nil
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || len(value) > 4 || value[0] < '0' || value[0] > '9' || seconds < 1 || seconds > 3600 {
+		return 0, errors.New("AGENT_TIMEOUT_SECONDS must be an integer from 1 to 3600.")
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 func readNativeDiagnosticsProfile(path string) (nativeDiagnosticsProfile, *x509.CertPool, error) {
@@ -125,12 +209,20 @@ func readNativeDiagnosticsProfile(path string) (nativeDiagnosticsProfile, *x509.
 			return nativeDiagnosticsProfile{}, nil, invalid
 		}
 	}
-	roots := x509.NewCertPool()
-	data, err := os.ReadFile(profile.RouteCA)
-	if err != nil || !roots.AppendCertsFromPEM(data) {
+	roots, err := nativeDiagnosticsRoots(profile.RouteCA)
+	if err != nil {
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
 	return profile, roots, nil
+}
+
+func nativeDiagnosticsRoots(file string) (*x509.CertPool, error) {
+	roots := x509.NewCertPool()
+	data, err := os.ReadFile(file)
+	if err != nil || !roots.AppendCertsFromPEM(data) {
+		return nil, errors.New("The diagnostics trust roots are unavailable.")
+	}
+	return roots, nil
 }
 
 func (n *nativeDiagnosticsIdentity) bind(selection investigationSelection) (investigationBinding, bool) {
@@ -158,60 +250,55 @@ func (n *nativeDiagnosticsIdentity) bearer(ctx context.Context, selection invest
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	current, ok := n.bound(selection)
-	if ctx.Err() != nil || !ok || current != binding || !time.Now().Before(n.expiry) {
+	if ctx.Err() != nil || !ok || current != binding || n.token == nil || !time.Now().Before(n.expiry) {
 		return "", errors.New("The native diagnostics session is unavailable.")
 	}
-	return n.token, nil
+	return n.token.AccessToken, nil
 }
 
-func (n *nativeDiagnosticsIdentity) acquire(ctx context.Context) (string, error) {
+func (n *nativeDiagnosticsIdentity) acquire(ctx, exchange context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if !n.acquiring.TryLock() {
-		return "", errors.New("A native UAM sign-in is already in progress.")
-	}
-	defer n.acquiring.Unlock()
 	n.mu.Lock()
-	if time.Until(n.expiry) > 5*time.Second {
-		token := n.token
+	if n.renewing == nil {
+		n.renewing = make(chan struct{}, 1)
+	}
+	renewing := n.renewing
+	n.mu.Unlock()
+	select {
+	case renewing <- struct{}{}:
+		defer func() { <-renewing }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return "", errNativeSessionEnded
+	}
+	if n.token != nil && time.Until(n.expiry) > 20*time.Second {
+		token := n.token.AccessToken
 		n.mu.Unlock()
 		return token, nil
 	}
+	current := n.token
 	n.mu.Unlock()
 
-	cmd := exec.CommandContext(ctx, n.helper, "get-token", "--oidc-issuer-url="+n.profile.Issuer,
-		"--oidc-client-id=ok2", "--oidc-pkce-method=S256", "--grant-type=authcode",
-		"--oidc-use-access-token", "--token-cache-storage=none",
-		"--listen-address=127.0.0.1:58429", "--oidc-redirect-url=http://127.0.0.1:58429/",
-		"--certificate-authority="+n.profile.IssuerCA)
-	if n.profile.BrowserCommand != "" {
-		cmd.Args = append(cmd.Args, "--browser-command="+n.profile.BrowserCommand)
-	}
-	cmd.Stderr = io.Discard
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		switch strings.ToUpper(name) {
-		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
-			return true
-		default:
-			return false
-		}
-	})
 	const unavailable = "The local UAM sign-in did not provide an approved diagnostics session."
-	output, err := cmd.Output()
-	if err != nil || ctx.Err() != nil {
+	issued, err := n.authenticate(exchange, current)
+	var denied *oauth2.RetrieveError
+	if current != nil && errors.As(err, &denied) && denied.ErrorCode == "invalid_grant" {
+		return "", errNativeSessionEnded
+	}
+	if err != nil || exchange.Err() != nil || issued == nil || issued.RefreshToken == "" ||
+		!validInvestigationBearer(issued.AccessToken) {
 		return "", errors.New(unavailable)
 	}
-	var credential struct {
-		Kind   string
-		Status struct{ Token string }
-	}
-	if len(output) > 24<<10 || json.Unmarshal(bytes.TrimSpace(output), &credential) != nil ||
-		credential.Kind != "ExecCredential" || !validInvestigationBearer(credential.Status.Token) {
-		return "", errors.New(unavailable)
-	}
-	token := credential.Status.Token
+	token := issued.AccessToken
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return "", errors.New(unavailable)
@@ -235,9 +322,13 @@ func (n *nativeDiagnosticsIdentity) acquire(ctx context.Context) (string, error)
 	// signature and target. A bound request can never refresh or change sessions.
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := exchange.Err(); err != nil {
 		return "", err
 	}
-	n.sub, n.session, n.token, n.expiry = claims.Subject, claims.Session, token, time.Unix(claims.Expires, 0)
+	if n.closed || (n.session != "" && n.session != claims.Session) {
+		return "", errNativeSessionEnded
+	}
+	issued.Expiry = time.Unix(claims.Expires, 0)
+	n.sub, n.session, n.token, n.expiry = claims.Subject, claims.Session, issued, issued.Expiry
 	return token, nil
 }

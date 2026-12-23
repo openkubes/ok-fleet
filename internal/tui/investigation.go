@@ -77,7 +77,11 @@ func (m *Model) startInvestigation() tea.Cmd {
 	if !ok || m.investigation != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, investigationTimeout)
+	timeout := investigationTimeout
+	if c, ok := m.diagnostics.(*nativeInvestigationClient); ok && c.timeout > 0 {
+		timeout = c.timeout
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, timeout)
 	v := &investigationView{
 		selection: selection, binding: binding, ctx: ctx, cancel: cancel, started: m.now(),
 	}
@@ -136,6 +140,12 @@ func (m *Model) checkInvestigation() {
 	if v == nil {
 		return
 	}
+	if c, ok := m.diagnostics.(*nativeInvestigationClient); ok && c.sessionEnded() {
+		v.cancel()
+		v.report = investigationReport{}
+		v.message = errNativeSessionEnded.Error()
+		return
+	}
 	selection, binding, ok := m.boundInvestigation()
 	if !ok || selection != v.selection || binding.target != v.binding.target || (!v.preparing && binding != v.binding) {
 		m.closeInvestigation()
@@ -143,6 +153,9 @@ func (m *Model) checkInvestigation() {
 	}
 	if v.message == "" && v.report.InvocationID == "" && v.ctx.Err() != nil {
 		v.message = "Investigation deadline elapsed."
+		if v.preparing {
+			v.message = "Diagnostics sign-in deadline elapsed. Press Esc and try again."
+		}
 	}
 }
 
