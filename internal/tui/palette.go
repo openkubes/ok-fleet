@@ -70,6 +70,9 @@ func (m *Model) commands() []command {
 			cmds = append(cmds, command{key: "forward", name: "Review port forward", run: func() tea.Cmd { return m.beginOperation(forwardSetup, true) }})
 		}
 	}
+	if _, _, ok := m.boundInvestigation(); ok {
+		cmds = append(cmds, command{key: "investigate", name: "Investigate selected workload", run: m.startInvestigation})
+	}
 	query := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m.command.Value())), ":")
 	var matches []command
 	for _, c := range cmds {

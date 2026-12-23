@@ -28,6 +28,7 @@ const (
 	configuration
 	operationScreen
 	topologyScreen
+	investigationScreen
 )
 
 type Model struct {
@@ -83,6 +84,8 @@ type Model struct {
 	logWorkers        sync.WaitGroup
 	logTail           int
 	topo              *topologyState
+	diagnostics       investigationClient
+	investigation     *investigationView
 }
 
 func New(ctx context.Context, service *app.App, brand string) *Model {
@@ -152,6 +155,10 @@ func (m *Model) discover() tea.Cmd {
 }
 
 func (m *Model) Close() {
+	m.closeInvestigation()
+	if c, ok := m.diagnostics.(*nativeInvestigationClient); ok {
+		c.close()
+	}
 	m.discoverySeq++
 	m.stopOpening()
 	m.closeOperation()
@@ -204,7 +211,13 @@ func (m *Model) schedule() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	defer m.checkInvestigation()
 	switch msg := msg.(type) {
+	case investigationPrepared:
+		return m, m.completeInvestigationPreparation(msg)
+	case investigationReply:
+		m.checkInvestigation()
+		m.applyInvestigation(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.filter.SetWidth(max(1, msg.Width-12))
@@ -230,6 +243,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.sequence != m.discoverySeq {
 			return m, nil
 		}
+		m.closeInvestigation()
 		m.loading = false
 		if msg.err != nil {
 			m.catalog, m.rows, m.fleetRows = nil, nil, nil
@@ -311,6 +325,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.String()
 	if k == "ctrl+c" {
+		m.closeInvestigation()
 		return tea.Quit
 	}
 	if m.shellConfirm {
@@ -329,6 +344,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return m.updateInput(msg)
 		}
 		return nil
+	}
+	if m.screen == investigationScreen {
+		return m.investigationKey(k)
 	}
 	if m.screen == operationScreen {
 		return m.operationKey(msg)
