@@ -1,0 +1,160 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/openkubes/ok-fleet/internal/fleet"
+	"github.com/openkubes/ok-fleet/internal/resource"
+)
+
+type investigationSelection struct {
+	fleet fleet.ID
+	kind  resource.Kind
+	key   resource.Key
+}
+
+type investigationBinding struct {
+	target  investigationTarget
+	session string // opaque local identity epoch, never a credential
+}
+
+// No production composition supplies this seam until the native UAM profile
+// and private route are qualified. Binding is a local, nonblocking check;
+// server-side operation, target and model-release authorization still apply.
+type investigationClient interface {
+	bind(investigationSelection) (investigationBinding, bool)
+	investigate(context.Context, investigationBinding) (investigationResponse, error)
+}
+
+type investigationView struct {
+	selection investigationSelection
+	binding   investigationBinding
+	ctx       context.Context
+	cancel    context.CancelFunc
+	started   time.Time
+	report    investigationReport
+	message   string
+}
+
+type investigationReply struct {
+	view     *investigationView
+	response investigationResponse
+	err      error
+}
+
+func (m *Model) boundInvestigation() (investigationSelection, investigationBinding, bool) {
+	collection, key, selected := m.selectedObject()
+	fleetID := m.activeID()
+	if m.diagnostics == nil || !selected || fleetID == (fleet.ID{}) ||
+		(collection.Kind != resource.Deployments && collection.Kind != resource.Services) {
+		return investigationSelection{}, investigationBinding{}, false
+	}
+	selection := investigationSelection{fleet: fleetID, kind: collection.Kind, key: key}
+	binding, ok := m.diagnostics.bind(selection)
+	return selection, binding, ok && binding.session != "" && binding.target.Cluster != "" &&
+		binding.target.Namespace != "" && binding.target.Namespace == key.Namespace &&
+		binding.target.Workload != "" && binding.target.Workload == key.Name
+}
+
+func (m *Model) startInvestigation() tea.Cmd {
+	selection, binding, ok := m.boundInvestigation()
+	if !ok || m.investigation != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, 45*time.Second)
+	v := &investigationView{
+		selection: selection, binding: binding, ctx: ctx, cancel: cancel, started: m.now(),
+	}
+	client := m.diagnostics
+	m.investigation, m.screen, m.scroll = v, investigationScreen, 0
+	return func() tea.Msg {
+		if err := ctx.Err(); err != nil {
+			return investigationReply{view: v, err: err}
+		}
+		response, err := client.investigate(ctx, binding)
+		return investigationReply{view: v, response: response, err: err}
+	}
+}
+
+func (m *Model) closeInvestigation() {
+	if v := m.investigation; v != nil {
+		v.cancel()
+		m.investigation, m.screen, m.scroll = nil, dashboard, 0
+	}
+}
+
+// Recheck before processing any message, including publishing a report or
+// retaining one on screen when the selection or identity changes.
+func (m *Model) checkInvestigation() {
+	v := m.investigation
+	if v == nil {
+		return
+	}
+	selection, binding, ok := m.boundInvestigation()
+	if !ok || selection != v.selection || binding != v.binding {
+		m.closeInvestigation()
+		return
+	}
+	if v.message == "" && v.report.InvocationID == "" && v.ctx.Err() != nil {
+		v.message = "Investigation deadline elapsed."
+	}
+}
+
+func (m *Model) applyInvestigation(reply investigationReply) {
+	v := m.investigation
+	if v == nil || v != reply.view || v.ctx.Err() != nil || v.report.InvocationID != "" || v.message != "" {
+		return
+	}
+	defer v.cancel()
+	if reply.err != nil {
+		v.message = "The diagnostics endpoint could not complete this investigation."
+		return
+	}
+	report, err := acceptInvestigation(reply.response, v.binding.target, v.started, m.now())
+	if err != nil {
+		v.message = err.Error()
+		return
+	}
+	v.report = report
+}
+
+func (m *Model) investigationLines() []string {
+	v := m.investigation
+	if v == nil {
+		return nil
+	}
+	target, report := v.binding.target, v.report
+	lines := []string{"Workload investigation", safe(target.Cluster + " / " + target.Namespace + " / " + target.Workload), ""}
+	switch {
+	case v.message != "":
+		return append(lines, v.message)
+	case report.InvocationID == "":
+		return append(lines, "Investigation in progress…")
+	}
+
+	lines = append(lines, safe(report.Summary), "", "Invocation  "+safe(report.InvocationID))
+	for _, cause := range report.Causes {
+		lines = append(lines, "", safe(cause.Hypothesis)+" ("+cause.Confidence+" confidence)",
+			"Supporting evidence  "+safe(strings.Join(cause.Supporting, ", ")))
+		if len(cause.Contradicting) != 0 {
+			lines = append(lines, "Counter-evidence  "+safe(strings.Join(cause.Contradicting, ", ")))
+		} else if cause.CounterStatus == "none_found" {
+			lines = append(lines, "Counter-evidence checked. None found.")
+		}
+	}
+	if len(report.Evidence) != 0 {
+		lines = append(lines, "", "Evidence")
+	}
+	for _, item := range report.Evidence {
+		lines = append(lines, safe(fmt.Sprintf("%s  %s  %s  %s  %s", item.ID, item.Type, item.Source,
+			item.Status, item.CollectedAt.UTC().Format(time.RFC3339))))
+		if item.Reason != "" {
+			lines = append(lines, safe(item.Reason))
+		}
+	}
+	return lines
+}

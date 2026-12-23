@@ -262,6 +262,8 @@ func (m *Model) explorerLines() []string {
 func (m *Model) panelLines() []string {
 	var body []string
 	switch m.screen {
+	case investigationScreen:
+		body = m.investigationLines()
 	case configuration:
 		body = m.configurationLines()
 	case issues:
@@ -325,6 +327,11 @@ func (m *Model) footer() string {
 		return "↑ ↓ Select   Enter Run   Esc Back"
 	case namespaces:
 		return "Type to search   ↑ ↓ Select   Enter Apply   Esc Back"
+	case investigationScreen:
+		if v := m.investigation; v != nil && v.message == "" && v.report.InvocationID == "" {
+			return "Esc Cancel    q Quit"
+		}
+		return "↑ ↓ Scroll   Esc Back   q Quit"
 	case operationScreen:
 		return m.operationFooter()
 	case topologyScreen:
