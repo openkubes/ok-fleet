@@ -113,11 +113,17 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(client.client.CloseIdleConnections)
-			m.diagnostics = &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity}
+			lifetime, endSession := context.WithCancel(t.Context())
+			t.Cleanup(endSession)
+			m.diagnostics = &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity,
+				lifetime: lifetime, endSession: endSession}
 			prepared := m.startInvestigation()()
 			m.Update(tea.WindowSizeMsg{Width: 100, Height: 36})
-			if calls.Load() != 0 || !strings.Contains(m.View().Content, "Investigation in progress") {
-				t.Fatal("renewal issued an investigation or lost the progress view")
+			if calls.Load() != 0 {
+				t.Fatal("renewal issued an investigation")
+			}
+			if tc.session == old.session && !strings.Contains(m.View().Content, "Investigation in progress") {
+				t.Fatal("same-session renewal lost the progress view")
 			}
 			if tc.cancel {
 				m.Update(key(tea.KeyEscape))
@@ -273,9 +279,13 @@ func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
 	admitted := make(chan struct{})
 	disconnected := make(chan struct{})
 	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		close(admitted)
-		<-r.Context().Done()
-		close(disconnected)
+		select {
+		case <-r.Context().Done():
+			close(disconnected)
+		case <-time.After(3 * time.Second):
+		}
 	}))
 	t.Cleanup(server.Close)
 	client, err := newInvestigationHTTPS(server.URL, server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, identity)
