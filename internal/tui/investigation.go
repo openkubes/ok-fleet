@@ -27,7 +27,7 @@ type investigationBinding struct {
 // server-side operation, target and model-release authorization still apply.
 type investigationClient interface {
 	bind(investigationSelection) (investigationBinding, bool)
-	investigate(context.Context, investigationBinding) (investigationResponse, error)
+	investigate(context.Context, investigationSelection, investigationBinding) (investigationResponse, error)
 }
 
 type investigationView struct {
@@ -65,7 +65,7 @@ func (m *Model) startInvestigation() tea.Cmd {
 	if !ok || m.investigation != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(m.ctx, investigationTimeout)
 	v := &investigationView{
 		selection: selection, binding: binding, ctx: ctx, cancel: cancel, started: m.now(),
 	}
@@ -75,7 +75,7 @@ func (m *Model) startInvestigation() tea.Cmd {
 		if err := ctx.Err(); err != nil {
 			return investigationReply{view: v, err: err}
 		}
-		response, err := client.investigate(ctx, binding)
+		response, err := client.investigate(ctx, selection, binding)
 		return investigationReply{view: v, response: response, err: err}
 	}
 }
@@ -122,6 +122,33 @@ func (m *Model) applyInvestigation(reply investigationReply) {
 	v.report = report
 }
 
+func (m *Model) investigationKey(key string) tea.Cmd {
+	switch key {
+	case "esc":
+		m.closeInvestigation()
+	case "q":
+		m.closeInvestigation()
+		return tea.Quit
+	case "up", "k":
+		m.scroll = max(0, m.scroll-1)
+	case "down", "j", "pgdown", "end":
+		last := max(0, len(m.panelLines())-m.panelHeight())
+		switch key {
+		case "pgdown":
+			m.scroll = min(m.scroll+m.panelHeight(), last)
+		case "end":
+			m.scroll = last
+		default:
+			m.scroll = min(m.scroll+1, last)
+		}
+	case "pgup":
+		m.scroll = max(0, m.scroll-m.panelHeight())
+	case "home":
+		m.scroll = 0
+	}
+	return nil
+}
+
 func (m *Model) investigationLines() []string {
 	v := m.investigation
 	if v == nil {
@@ -136,7 +163,12 @@ func (m *Model) investigationLines() []string {
 		return append(lines, "Investigation in progress…")
 	}
 
-	lines = append(lines, safe(report.Summary), "", "Invocation  "+safe(report.InvocationID))
+	summary := report.Summary
+	if detail, abstained := strings.CutPrefix(summary, abstentionPrefix); abstained {
+		lines = append(lines, "Abstained")
+		summary = strings.TrimSpace(detail)
+	}
+	lines = append(lines, safe(summary), "", "Invocation  "+safe(report.InvocationID))
 	for _, cause := range report.Causes {
 		lines = append(lines, "", safe(cause.Hypothesis)+" ("+cause.Confidence+" confidence)",
 			"Supporting evidence  "+safe(strings.Join(cause.Supporting, ", ")))
@@ -147,7 +179,7 @@ func (m *Model) investigationLines() []string {
 		}
 	}
 	if len(report.Evidence) != 0 {
-		lines = append(lines, "", "Evidence")
+		lines = append(lines, "", "Evidence references")
 	}
 	for _, item := range report.Evidence {
 		lines = append(lines, safe(fmt.Sprintf("%s  %s  %s  %s  %s", item.ID, item.Type, item.Source,

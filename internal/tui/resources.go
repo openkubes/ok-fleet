@@ -456,6 +456,9 @@ func (m *Model) nodeCapacity(o resource.Object) []string {
 func (m *Model) resourceActions() []string {
 	b := m.browser
 	var actions []string
+	if _, _, ok := m.boundInvestigation(); ok {
+		actions = append(actions, ":investigate")
+	}
 	if m.selectedNamespaceForPods() != "" {
 		actions = append(actions, "x Pods in namespace")
 	}

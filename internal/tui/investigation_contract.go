@@ -56,11 +56,14 @@ type investigationCause struct {
 	CounterStatus string   `json:"counter_evidence_status"`
 }
 
-const abstentionPrefix = "INSUFFICIENT_EVIDENCE:"
+const (
+	abstentionPrefix         = "INSUFFICIENT_EVIDENCE:"
+	maxInvestigationResponse = 1 << 20
+)
 
 func acceptInvestigation(response investigationResponse, target investigationTarget, started, received time.Time) (investigationReport, error) {
 	invalid := errors.New("The diagnostics endpoint returned an invalid result.")
-	if len(response.body) > 1024*1024 || strings.TrimSpace(response.invocationID) == "" || len(response.invocationID) > 128 {
+	if len(response.body) > maxInvestigationResponse || strings.TrimSpace(response.invocationID) == "" || len(response.invocationID) > 128 {
 		return investigationReport{}, invalid
 	}
 	if response.status != http.StatusOK {

@@ -138,7 +138,7 @@ func (f *investigationFixtureClient) bind(selection investigationSelection) (inv
 	return f.binding, selection == f.selection
 }
 
-func (f *investigationFixtureClient) investigate(ctx context.Context, binding investigationBinding) (investigationResponse, error) {
+func (f *investigationFixtureClient) investigate(ctx context.Context, _ investigationSelection, binding investigationBinding) (investigationResponse, error) {
 	return f.run(ctx, binding)
 }
 
@@ -269,5 +269,48 @@ func TestInvestigationWithholdsResultAfterBindingOrDeadlineLoss(t *testing.T) {
 				t.Fatal("result published after the binding or deadline was lost")
 			}
 		})
+	}
+}
+
+func TestInvestigationNarrowViewAndNavigation(t *testing.T) {
+	m, client := investigationModel(t)
+	if strings.Contains(strings.Join(m.resourceActions(), " "), ":investigate") {
+		t.Fatal("unconfigured client advertised an investigation")
+	}
+	m.diagnostics = client
+	if !strings.Contains(strings.Join(m.resourceActions(), " "), ":investigate") {
+		t.Fatal("authorized workload view omitted the contextual command")
+	}
+	response := investigationFixture(t, func(body map[string]any) {
+		body["summary"] = abstentionPrefix + " The authorized observations are incomplete."
+		body["probable_causes"] = []any{}
+		evidence := body["evidence"].([]any)[1].(map[string]any)
+		evidence["status"], evidence["reason"] = "partial", "Time window not covered"
+	})
+	client.run = func(context.Context, investigationBinding) (investigationResponse, error) {
+		return response, nil
+	}
+	m.Update(tea.WindowSizeMsg{Width: 42, Height: 12})
+	m.Update(m.startInvestigation()())
+	view := m.View().Content
+	if !strings.Contains(view, "Abstained") || strings.Contains(view, abstentionPrefix) || !strings.Contains(view, "Esc Back") {
+		t.Fatalf("abstention or navigation missing: %s", view)
+	}
+	m.Update(key(tea.KeyPgDown))
+	if m.scroll == 0 {
+		t.Fatal("Page Down did not scroll the report")
+	}
+	m.Update(key(tea.KeyEnd))
+	view = m.View().Content
+	if !strings.Contains(view, "Time window not covered") || strings.Contains(view, "evidence://") {
+		t.Fatal("evidence availability missing or private URI shown")
+	}
+	m.Update(key(tea.KeyHome))
+	if m.scroll != 0 || !strings.Contains(m.View().Content, "Abstained") {
+		t.Fatal("Home did not return to summary")
+	}
+	m.Update(key(tea.KeyEscape))
+	if m.screen != dashboard || m.investigation != nil {
+		t.Fatal("Escape did not return to workload")
 	}
 }

@@ -341,18 +341,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.screen == investigationScreen {
-		switch k {
-		case "esc":
-			m.closeInvestigation()
-		case "q":
-			m.closeInvestigation()
-			return tea.Quit
-		case "up", "k":
-			m.scroll = max(0, m.scroll-1)
-		case "down", "j":
-			m.scroll = min(m.scroll+1, max(0, len(m.panelLines())-m.panelHeight()))
-		}
-		return nil
+		return m.investigationKey(k)
 	}
 	if m.screen == operationScreen {
 		return m.operationKey(msg)
