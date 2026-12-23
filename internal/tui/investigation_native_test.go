@@ -52,11 +52,12 @@ func TestNativeDiagnosticsBindsConfiguredFleetSourceAndObjectUID(t *testing.T) {
 
 func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 	for _, tc := range []struct {
-		name, subject, session string
-		cancel, switchTarget   bool
+		name, subject, session       string
+		cancel, switchTarget, reused bool
 	}{
 		{name: "same session", subject: "approved-subject", session: "original-session"},
 		{name: "changed session", subject: "approved-subject", session: "other-session"},
+		{name: "unrotated refresh token", subject: "approved-subject", session: "original-session", reused: true},
 		{name: "wrong subject", subject: "different-subject", session: "original-session"},
 		{name: "cancel after renewal", subject: "approved-subject", session: "original-session", cancel: true},
 		{name: "selection changes after renewal", subject: "approved-subject", session: "original-session", switchTarget: true},
@@ -86,7 +87,11 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 				if current == nil || current.RefreshToken != "original-refresh" {
 					t.Fatal("renewal did not use the authenticated session's refresh credential")
 				}
-				return &oauth2.Token{AccessToken: token, RefreshToken: "rotated-refresh"}, nil
+				refresh := "rotated-refresh"
+				if tc.reused {
+					refresh = current.RefreshToken
+				}
+				return &oauth2.Token{AccessToken: token, RefreshToken: refresh}, nil
 			}
 			old, ok := identity.bind(fixture.selection)
 			if !ok {
@@ -122,7 +127,8 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("renewal issued an investigation")
 			}
-			if tc.session == old.session && !strings.Contains(m.View().Content, "Investigation in progress") {
+			rejected := tc.session != old.session || tc.subject != profile.Subject || tc.reused
+			if !rejected && !strings.Contains(m.View().Content, "Investigation in progress") {
 				t.Fatal("same-session renewal lost the progress view")
 			}
 			if tc.cancel {
@@ -137,13 +143,10 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 				if request != nil || m.investigation != nil || calls.Load() != 0 {
 					t.Fatal("a cancelled or changed selection reached the facade")
 				}
-			case tc.session != old.session:
-				if request != nil || calls.Load() != 0 || !identity.closed {
-					t.Fatal("replacement session reached the facade or did not close the old session")
-				}
-			case tc.subject != profile.Subject:
-				if request != nil || calls.Load() != 0 || !strings.Contains(m.View().Content, "sign-in could not be completed") {
-					t.Fatal("rejected sign-in was not displayed or reached the facade")
+			case rejected:
+				if request != nil || calls.Load() != 0 || !identity.closed ||
+					!strings.Contains(m.View().Content, "session ended") {
+					t.Fatal("invalid renewal reached the facade or did not close the old session visibly")
 				}
 			default:
 				if request == nil || m.investigation.binding != old || identity.token.RefreshToken != "rotated-refresh" {
@@ -274,6 +277,14 @@ func TestNativeExecutionTimeoutBounds(t *testing.T) {
 }
 
 func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
+	for _, name := range []string{"revoked", "client-disabled", "unreachable-at-expiry", "session-deadline"} {
+		t.Run(name, func(t *testing.T) {
+			testNativeSessionCancellation(t, name)
+		})
+	}
+}
+
+func testNativeSessionCancellation(t *testing.T, reason string) {
 	m, fixture := investigationModel(t)
 	identity := nativeIdentityForSelection(fixture)
 	admitted := make(chan struct{})
@@ -284,7 +295,7 @@ func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 			close(disconnected)
-		case <-time.After(3 * time.Second):
+		case <-time.After(6 * time.Second):
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -292,7 +303,13 @@ func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, endSession := context.WithCancel(t.Context())
+	var ctx context.Context
+	var endSession context.CancelFunc
+	if reason == "session-deadline" {
+		ctx, endSession = context.WithTimeout(t.Context(), 2*time.Second)
+	} else {
+		ctx, endSession = context.WithCancel(t.Context())
+	}
 	t.Cleanup(endSession)
 	native := &nativeInvestigationClient{investigationHTTPS: client, nativeIdentity: identity,
 		lifetime: ctx, endSession: endSession}
@@ -308,10 +325,28 @@ func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("request did not reach the facade")
 	}
-	native.close()
+	switch reason {
+	case "revoked", "client-disabled":
+		code := "invalid_grant"
+		if reason == "client-disabled" {
+			code = "unauthorized_client"
+		}
+		identity.mu.Lock()
+		identity.expiry = time.Now().Add(10 * time.Second)
+		identity.authenticate = func(context.Context, *oauth2.Token) (*oauth2.Token, error) {
+			return nil, &oauth2.RetrieveError{ErrorCode: code}
+		}
+		identity.mu.Unlock()
+		native.renewSession()
+	case "unreachable-at-expiry":
+		identity.mu.Lock()
+		identity.expiry = time.Now().Add(-time.Second)
+		identity.mu.Unlock()
+		native.renewSession()
+	}
 	select {
 	case <-disconnected:
-	case <-time.After(time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("session end did not close the facade request")
 	}
 	select {
@@ -322,5 +357,54 @@ func TestNativeDiagnosticsSessionEndCancelsAdmittedRequest(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("session end did not complete client cancellation")
+	}
+}
+
+func TestNativeDiagnosticsDismissedViewKeepsSameSessionRotation(t *testing.T) {
+	m, fixture := investigationModel(t)
+	identity := nativeIdentityForSelection(fixture)
+	identity.profile.Issuer = "https://localhost:58425/realms/diag"
+	identity.expiry = time.Now().Add(time.Second)
+	entered, finish := make(chan struct{}), make(chan struct{})
+	now := time.Now().Unix()
+	claims, err := json.Marshal(map[string]any{
+		"iss": identity.profile.Issuer, "aud": "openkubes-diagnostics", "azp": "ok2",
+		"sub": identity.profile.Subject, "sid": identity.session, "iat": now, "exp": now + 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.authenticate = func(ctx context.Context, _ *oauth2.Token) (*oauth2.Token, error) {
+		close(entered)
+		select {
+		case <-finish:
+			return &oauth2.Token{AccessToken: "fixture." + base64.RawURLEncoding.EncodeToString(claims) + ".fixture",
+				RefreshToken: "rotated-refresh"}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	ctx, endSession := context.WithCancel(t.Context())
+	t.Cleanup(endSession)
+	m.diagnostics = &nativeInvestigationClient{investigationHTTPS: &investigationHTTPS{identity: identity},
+		nativeIdentity: identity, lifetime: ctx, endSession: endSession}
+	cmd := m.startInvestigation()
+	replies := make(chan tea.Msg, 1)
+	go func() { replies <- cmd() }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("refresh did not start")
+	}
+	m.Update(key(tea.KeyEscape))
+	close(finish)
+	select {
+	case reply := <-replies:
+		if _, request := m.Update(reply); request != nil || m.investigation != nil ||
+			identity.session != fixture.binding.session || identity.token.RefreshToken != "rotated-refresh" {
+			t.Fatal("dismissed view dispatched or lost the same-session rotation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("session refresh did not settle")
 	}
 }

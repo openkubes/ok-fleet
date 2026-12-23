@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +19,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const nativeDiagnosticsOrigin = "https://localhost:58427"
+const (
+	nativeDiagnosticsOrigin = "https://localhost:58427"
+	nativeDiagnosticsIssuer = "https://localhost:58425/realms/diag"
+)
 
 type nativeDiagnosticsProfile struct {
 	Origin         string
@@ -73,18 +75,37 @@ func (c *nativeInvestigationClient) close() {
 	c.nativeIdentity.sub, c.nativeIdentity.session, c.nativeIdentity.token = "", "", nil
 }
 
+func (c *nativeInvestigationClient) accessExpiry() time.Time {
+	c.nativeIdentity.mu.Lock()
+	defer c.nativeIdentity.mu.Unlock()
+	return c.nativeIdentity.expiry
+}
+
+func (c *nativeInvestigationClient) renewSession() {
+	// If Keycloak cannot renew the current authorization, do not allow an
+	// admitted request to continue beyond the held access token's expiry.
+	ctx, cancel := context.WithDeadline(c.lifetime, c.accessExpiry())
+	defer cancel()
+	if _, err := c.nativeIdentity.acquire(ctx, ctx); errors.Is(err, errNativeSessionEnded) ||
+		(err != nil && !time.Now().Before(c.accessExpiry())) {
+		c.close()
+	}
+}
+
 func (c *nativeInvestigationClient) keepSessionAlive() {
 	defer c.close()
-	ticks := time.NewTicker(15 * time.Second)
-	defer ticks.Stop()
+	timer := time.NewTimer(min(15*time.Second, time.Until(c.accessExpiry())))
+	defer timer.Stop()
 	for {
 		select {
 		case <-c.lifetime.Done():
 			return
-		case <-ticks.C:
-			if _, err := c.nativeIdentity.acquire(c.lifetime, c.lifetime); errors.Is(err, errNativeSessionEnded) {
+		case <-timer.C:
+			c.renewSession()
+			if c.sessionEnded() {
 				return
 			}
+			timer.Reset(min(15*time.Second, time.Until(c.accessExpiry())))
 		}
 	}
 }
@@ -145,14 +166,17 @@ func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	client, err := newInvestigationHTTPS(profile.Origin, roots, identity)
+	if err != nil {
+		return err
+	}
 	signIn, stopSignIn := context.WithTimeout(ctx, 2*time.Minute)
 	defer stopSignIn()
 	if _, err := identity.acquire(signIn, signIn); err != nil {
 		return err
 	}
-	client, err := newInvestigationHTTPS(profile.Origin, roots, identity)
-	if err != nil {
-		return err
+	if previous, ok := m.diagnostics.(*nativeInvestigationClient); ok {
+		previous.close()
 	}
 	client.timeout, client.client.Timeout = timeout, timeout
 	lifetime, cancel := context.WithTimeout(ctx, nativeSessionLifetime)
@@ -193,10 +217,7 @@ func readNativeDiagnosticsProfile(path string) (nativeDiagnosticsProfile, *x509.
 		!filepath.IsAbs(profile.RouteCA) || !filepath.IsAbs(profile.IssuerCA) {
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
-	issuer, err := url.Parse(profile.Issuer)
-	if err != nil || issuer.Scheme != "https" || (issuer.Hostname() != "localhost" && issuer.Hostname() != "127.0.0.1") ||
-		issuer.Port() == "" || issuer.User != nil || issuer.ForceQuery || issuer.RawQuery != "" || issuer.Fragment != "" ||
-		!strings.HasPrefix(issuer.Path, "/realms/") {
+	if profile.Issuer != nativeDiagnosticsIssuer {
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
 	if profile.BrowserCommand != "" &&
@@ -290,18 +311,30 @@ func (n *nativeDiagnosticsIdentity) acquire(ctx, exchange context.Context) (stri
 
 	const unavailable = "The local UAM sign-in did not provide an approved diagnostics session."
 	issued, err := n.authenticate(exchange, current)
-	var denied *oauth2.RetrieveError
-	if current != nil && errors.As(err, &denied) && denied.ErrorCode == "invalid_grant" {
-		return "", errNativeSessionEnded
-	}
-	if err != nil || exchange.Err() != nil || issued == nil || issued.RefreshToken == "" ||
-		!validInvestigationBearer(issued.AccessToken) {
+	if err != nil {
+		var rejected *oauth2.RetrieveError
+		if current != nil && errors.As(err, &rejected) &&
+			(rejected.ErrorCode != "" || (rejected.Response != nil &&
+				rejected.Response.StatusCode >= 400 && rejected.Response.StatusCode < 500)) {
+			return "", errNativeSessionEnded
+		}
 		return "", errors.New(unavailable)
+	}
+	if exchange.Err() != nil {
+		return "", errors.New(unavailable)
+	}
+	invalid := errors.New(unavailable)
+	if current != nil {
+		invalid = errNativeSessionEnded
+	}
+	if issued == nil || issued.RefreshToken == "" || !validInvestigationBearer(issued.AccessToken) ||
+		(current != nil && issued.RefreshToken == current.RefreshToken) {
+		return "", invalid
 	}
 	token := issued.AccessToken
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", errors.New(unavailable)
+		return "", invalid
 	}
 	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims struct {
@@ -313,10 +346,11 @@ func (n *nativeDiagnosticsIdentity) acquire(ctx, exchange context.Context) (stri
 		Issued  int64  `json:"iat"`
 		Expires int64  `json:"exp"`
 	}
+	now := time.Now().Unix()
 	if err != nil || json.Unmarshal(claimsJSON, &claims) != nil || claims.Issuer != n.profile.Issuer ||
 		claims.Aud != "openkubes-diagnostics" || claims.Client != "ok2" || claims.Subject != n.profile.Subject ||
-		claims.Session == "" || claims.Expires-claims.Issued != 60 || time.Now().Unix() >= claims.Expires {
-		return "", errors.New(unavailable)
+		claims.Session == "" || claims.Expires-claims.Issued != 60 || claims.Issued > now || now >= claims.Expires {
+		return "", invalid
 	}
 	// This runs only before binding a request. The facade validates the JWT
 	// signature and target. A bound request can never refresh or change sessions.
