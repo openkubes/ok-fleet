@@ -1,19 +1,7 @@
-# Qualified ok2 application baseline — SHA-256 of the reproducible release
-# binaries, built from app baseline commit
-# ddef0c14c41fad519da58652c9e970a7da38b04a (branch run-10/app-ok2-baseline)
-# with the pinned go1.27.5 toolchain and the reproducible flags. build.sh fails
-# closed unless the bytes it produces match these exactly, so a wrong app_sha, a
-# dirty tree, or any drift is caught at build time rather than shipped.
-#
-# The baseline is the accepted and frozen Run 10 application commit 7a25d04
-# (KubeVirt VMs, GPU and HAMi visibility, :diagnose with optional AI, operator
-# shell) with only the release-tooling overlay paths removed (application source
-# unchanged), exactly like 77f067aa (v1.0.0) and 8c7b300 (v1.0.1). It SUPERSEDES
-# both: the bytes legitimately differ. Reproduced byte-identically on macOS
-# (darwin/arm64 host) and in the pinned linux/arm64 golang container. Earlier
-# digests are preserved for audit in docs/release/RUN-*-RELEASE-READINESS.md;
-# they are NOT silently reused here.
-eaac620c165ef3aac6674c0af34180c53ef2e7d7ebd188220ae411e2b82cac00  darwin-arm64
-cf360d2f15af3f3f592fb0f2c22a27613e97062df68dbc3771c45d7dc1b8f2da  darwin-amd64
-44e5bbb3746bc04b36139d3bff47175e4e1a0d1f3e7e917217bda168706289a5  linux-arm64
-b4a5a6def9e4939bd57fcb9acd89590f7e871a97cb978b7b9361d93e2f2c1486  linux-amd64
+# WP09 unsigned OK2 v1.3.0 baseline from baa49a497f802c85b1065bb05da3639013dbbee8
+# Built with the existing go1.27.5 reproducible release flags.
+# These are unsigned binary identities, before optional macOS signing.
+8c15a9d210246a034163d7e2b7a90506c95b40d150ef18072c107ebdd75ba46c  darwin-arm64
+8045d59f20af70eced5b7a2fea09e1233c651176798b4dc34b487f113a559e6a  darwin-amd64
+03461362a67db6ca235ae022511c8bcfd75725a0745dac6637bde31c64b7a8c5  linux-arm64
+9e231e34abde05478a474069ed9c929fd4b77e0e10eccc8510d8db184beffd9e  linux-amd64
