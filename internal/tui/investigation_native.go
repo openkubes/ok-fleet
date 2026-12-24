@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	nativeDiagnosticsOrigin = "https://localhost:58427"
-	nativeDiagnosticsIssuer = "https://localhost:58425/realms/diag"
+	nativeKindOrigin   = "https://localhost:58427"
+	nativeKindIssuer   = "https://localhost:58425/realms/diag"
+	nativeSharedOrigin = "https://diagnostics.ok-shared.internal"
+	nativeSharedIssuer = "https://keycloak.ok-shared.internal/realms/openkubes"
 )
 
 type nativeDiagnosticsProfile struct {
@@ -213,11 +215,13 @@ func readNativeDiagnosticsProfile(path string) (nativeDiagnosticsProfile, *x509.
 	decoder.DisallowUnknownFields()
 	var profile nativeDiagnosticsProfile
 	if decoder.Decode(&profile) != nil || decoder.Decode(new(any)) != io.EOF ||
-		profile.Origin != nativeDiagnosticsOrigin || profile.Subject == "" || len(profile.Targets) == 0 ||
+		profile.Subject == "" || len(profile.Targets) == 0 ||
 		!filepath.IsAbs(profile.RouteCA) || !filepath.IsAbs(profile.IssuerCA) {
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
-	if profile.Issuer != nativeDiagnosticsIssuer {
+	kindPair := profile.Origin == nativeKindOrigin && profile.Issuer == nativeKindIssuer
+	sharedPair := profile.Origin == nativeSharedOrigin && profile.Issuer == nativeSharedIssuer
+	if !kindPair && !sharedPair {
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
 	if profile.BrowserCommand != "" &&
