@@ -1,7 +1,7 @@
-# Proposed WP11 unsigned OK2 v1.3.1 baseline from 567c08b32a3a2311dc7a3b614fe6faa5e3b02a66
-# Go 1.27.5 reproducible release flags. Compare all four targets on the hosted builder before approval.
-
-88cd7009622bcc8dab136c5f88e72dd7e4d9df66e6abd389dd4a82ba46f3a202  darwin-amd64
-10a73dc8aea3fcab334a45d1f8c6ec0ef35649e535282eedaa2118b413daeade  darwin-arm64
-817922f52246093f4f00d78815ac1f36f8749d1f37611b186fe586f3b8339913  linux-amd64
-53ea0aca473e4367ff54fc4a338322ec1aba6831193cd83b1606bcce3d911602  linux-arm64
+# WP11 OK2 v1.3.1 source 567c08b32a3a2311dc7a3b614fe6faa5e3b02a66
+# Unsigned identities before optional macOS Developer-ID signing.
+# Go 1.27.5, full Git history, published v1.3.0 tag, v1.3.1-based module stamp.
+733b3ce4da5b8c1e582192cb199ad40cd32235376c68449151d46a6c4c0c248e  darwin-amd64
+f311e45f763dc67bada961e3ab18289bcd4e03271a42c07df8b2c53785d9f9db  darwin-arm64
+cfa0fc7ea05db0a4903681b9474fbbd5ce23c04bd65a18e543eca18707313d4d  linux-amd64
+b5530feeda28b0c9aca83071f74f3aff8c74ea0b5700c3fae79ae4071e5a27d0  linux-arm64
