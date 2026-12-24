@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +21,77 @@ import (
 	"github.com/openkubes/ok-fleet/internal/resource"
 	"golang.org/x/oauth2"
 )
+
+func TestNativeDiagnosticsProfileRequiresExactEndpointPair(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{
+		Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
+	}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		kindOrigin   = "https://localhost:58427"
+		kindIssuer   = "https://localhost:58425/realms/diag"
+		sharedOrigin = "https://diagnostics.ok-shared.internal"
+		sharedIssuer = "https://keycloak.ok-shared.internal/realms/openkubes"
+	)
+	for _, tc := range []struct {
+		name, origin, issuer string
+		accepted             bool
+	}{
+		{"Kind", kindOrigin, kindIssuer, true},
+		{"Shared Dev", sharedOrigin, sharedIssuer, true},
+		{"Kind origin and Shared issuer", kindOrigin, sharedIssuer, false},
+		{"Shared origin and Kind issuer", sharedOrigin, kindIssuer, false},
+		{"arbitrary origin", "https://other.invalid", sharedIssuer, false},
+		{"arbitrary issuer", sharedOrigin, "https://other.invalid/realms/openkubes", false},
+		{"wildcard origin", "https://*.ok-shared.internal", sharedIssuer, false},
+		{"HTTP origin", strings.Replace(sharedOrigin, "https:", "http:", 1), sharedIssuer, false},
+		{"HTTP issuer", sharedOrigin, strings.Replace(sharedIssuer, "https:", "http:", 1), false},
+		{"origin port", sharedOrigin + ":443", sharedIssuer, false},
+		{"issuer port", sharedOrigin, strings.Replace(sharedIssuer, "/realms", ":443/realms", 1), false},
+		{"origin path", sharedOrigin + "/", sharedIssuer, false},
+		{"issuer path", sharedOrigin, sharedIssuer + "/", false},
+		{"origin case", strings.ToUpper(sharedOrigin), sharedIssuer, false},
+		{"issuer case", sharedOrigin, strings.ToUpper(sharedIssuer), false},
+		{"origin userinfo", strings.Replace(sharedOrigin, "://", "://pilot@", 1), sharedIssuer, false},
+		{"issuer userinfo", sharedOrigin, strings.Replace(sharedIssuer, "://", "://pilot@", 1), false},
+		{"origin query", sharedOrigin + "?target=other", sharedIssuer, false},
+		{"issuer fragment", sharedOrigin, sharedIssuer + "#other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := nativeDiagnosticsProfile{
+				Origin: tc.origin, Issuer: tc.issuer, RouteCA: ca, IssuerCA: ca,
+				Subject: "fixture-subject",
+				Targets: []nativeDiagnosticsTarget{{
+					Source: filepath.Join(dir, "fleet.yaml"), Context: "fixture-context",
+					UID: "fixture-deployment", Cluster: "fixture", Namespace: "synthetic", Workload: "fixture",
+				}},
+			}
+			data, err := json.Marshal(profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "profile.json")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, roots, err := readNativeDiagnosticsProfile(path)
+			if !tc.accepted {
+				if err == nil {
+					t.Fatal("accepted a noncanonical endpoint or mismatched pair")
+				}
+				return
+			}
+			if err != nil || roots == nil || got.Origin != profile.Origin || got.Issuer != profile.Issuer {
+				t.Fatalf("canonical pair was not loaded unchanged: %v", err)
+			}
+		})
+	}
+}
 
 func TestNativeDiagnosticsBindsConfiguredFleetSourceAndObjectUID(t *testing.T) {
 	target := nativeDiagnosticsTarget{
@@ -52,10 +126,21 @@ func TestNativeDiagnosticsBindsConfiguredFleetSourceAndObjectUID(t *testing.T) {
 
 func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 	for _, tc := range []struct {
-		name, subject, session       string
-		cancel, switchTarget, reused bool
+		name, subject, session, issuer string
+		changedClaim                   string
+		claimValue                     any
+		cancel, switchTarget, reused   bool
 	}{
 		{name: "same session", subject: "approved-subject", session: "original-session"},
+		{name: "same Shared session", subject: "approved-subject", session: "original-session", issuer: nativeSharedIssuer},
+		{name: "Kind token in Shared session", subject: "approved-subject", session: "original-session", issuer: nativeSharedIssuer,
+			changedClaim: "iss", claimValue: nativeKindIssuer},
+		{name: "wrong diagnostics audience", subject: "approved-subject", session: "original-session", issuer: nativeSharedIssuer,
+			changedClaim: "aud", claimValue: "another-service"},
+		{name: "diagnostics audience array", subject: "approved-subject", session: "original-session", issuer: nativeSharedIssuer,
+			changedClaim: "aud", claimValue: []string{"openkubes-diagnostics"}},
+		{name: "wrong authorized client", subject: "approved-subject", session: "original-session", issuer: nativeSharedIssuer,
+			changedClaim: "azp", claimValue: "another-client"},
 		{name: "changed session", subject: "approved-subject", session: "other-session"},
 		{name: "unrotated refresh token", subject: "approved-subject", session: "original-session", reused: true},
 		{name: "wrong subject", subject: "different-subject", session: "original-session"},
@@ -64,7 +149,11 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, fixture := investigationModel(t)
-			profile := nativeDiagnosticsProfile{Issuer: "https://localhost:58425/realms/diag", Subject: "approved-subject",
+			issuer := tc.issuer
+			if issuer == "" {
+				issuer = nativeKindIssuer
+			}
+			profile := nativeDiagnosticsProfile{Issuer: issuer, Subject: "approved-subject",
 				Targets: []nativeDiagnosticsTarget{{
 					Source: fixture.selection.fleet.Source, Context: fixture.selection.fleet.Context,
 					UID: fixture.selection.key.UID, Cluster: fixture.binding.target.Cluster,
@@ -72,10 +161,14 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 				}},
 			}
 			now := time.Now().Unix()
-			claims, err := json.Marshal(map[string]any{
+			tokenClaims := map[string]any{
 				"iss": profile.Issuer, "aud": "openkubes-diagnostics", "azp": "ok2", "sub": tc.subject,
 				"sid": tc.session, "iat": now, "exp": now + 60,
-			})
+			}
+			if tc.changedClaim != "" {
+				tokenClaims[tc.changedClaim] = tc.claimValue
+			}
+			claims, err := json.Marshal(tokenClaims)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +220,7 @@ func TestNativeDiagnosticsRenewsBeforeBindingRequest(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("renewal issued an investigation")
 			}
-			rejected := tc.session != old.session || tc.subject != profile.Subject || tc.reused
+			rejected := tc.session != old.session || tc.subject != profile.Subject || tc.reused || tc.changedClaim != ""
 			if !rejected && !strings.Contains(m.View().Content, "Investigation in progress") {
 				t.Fatal("same-session renewal lost the progress view")
 			}
