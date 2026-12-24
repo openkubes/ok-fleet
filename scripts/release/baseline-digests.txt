@@ -1,7 +1,7 @@
-# WP11 OK2 v1.3.1 source 567c08b32a3a2311dc7a3b614fe6faa5e3b02a66
+# WP11 OK2 v1.3.2 source 31acfb83f757b78a6026e26b65c306e5718b48d8
 # Unsigned identities before optional macOS Developer-ID signing.
-# Go 1.27.5, full Git history, published v1.3.0 tag, v1.3.1-based module stamp.
-733b3ce4da5b8c1e582192cb199ad40cd32235376c68449151d46a6c4c0c248e  darwin-amd64
-f311e45f763dc67bada961e3ab18289bcd4e03271a42c07df8b2c53785d9f9db  darwin-arm64
-cfa0fc7ea05db0a4903681b9474fbbd5ce23c04bd65a18e543eca18707313d4d  linux-amd64
-b5530feeda28b0c9aca83071f74f3aff8c74ea0b5700c3fae79ae4071e5a27d0  linux-arm64
+# Go 1.27.5, full Git history, published v1.3.1 tag, v1.3.2-based module stamp.
+ee953c9202f9a3bd7d4a040402585d6b15b1f1555597b28ea05520fa40dbde62  darwin-arm64
+f0a647549950bfc31bf148b71932f4ada64a1dffa60a447d0754b4c22df31668  darwin-amd64
+0eb0aaa3627976467ee162855781e01cdb461e2f20623ef54c9756d9d155abc7  linux-arm64
+3cd51da87c95cf49c8d3ea8594eb3c86c97f6ae0228aa556ec642afea132d198  linux-amd64

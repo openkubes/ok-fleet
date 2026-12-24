@@ -40,8 +40,8 @@ permissions:
   contents: read
 
 env:
-  OK2_RELEASE_TAG: "v1.3.1"
-  OK2_APP_BASELINE: "567c08b32a3a2311dc7a3b614fe6faa5e3b02a66"
+  OK2_RELEASE_TAG: "v1.3.2"
+  OK2_APP_BASELINE: "31acfb83f757b78a6026e26b65c306e5718b48d8"
   OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
   OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 
