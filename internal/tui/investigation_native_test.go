@@ -71,6 +71,10 @@ func TestNativeDiagnosticsProfileRequiresExactEndpointPair(t *testing.T) {
 					UID: "fixture-deployment", Cluster: "fixture", Namespace: "synthetic", Workload: "fixture",
 				}},
 			}
+			if tc.origin == sharedOrigin && tc.issuer == sharedIssuer {
+				profile.ClientCertFile = filepath.Join(dir, "client.crt")
+				profile.ClientKeyFile = filepath.Join(dir, "client.key")
+			}
 			data, err := json.Marshal(profile)
 			if err != nil {
 				t.Fatal(err)
