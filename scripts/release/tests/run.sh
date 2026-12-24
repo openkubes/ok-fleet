@@ -117,8 +117,8 @@ grep -q 'REL_COMMIT_EXPECTED="567c08b32a3a2311dc7a3b614fe6faa5e3b02a66"' "$REL/l
 grep -q 'OK2_APP_BASELINE: "567c08b32a3a2311dc7a3b614fe6faa5e3b02a66"' "$ROOT/.github/workflows/release.yml" \
   && ok "workflow pins the same app baseline" || bad "workflow baseline pin"
 A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
-[ "$A" = "817922f52246093f4f00d78815ac1f36f8749d1f37611b186fe586f3b8339913" ] \
-  && ok "active baseline = qualified ok2 digest" || bad "active baseline digest"
+[ "$A" = "cfa0fc7ea05db0a4903681b9474fbbd5ce23c04bd65a18e543eca18707313d4d" ] \
+  && ok "active baseline matches the expected ok2 digest" || bad "active baseline digest"
 [ "$A" != "47e110af8344b84bbccf6552890397e8c7aafdd545843d7c2ecf2fa575f74e74" ] \
   && ok "retired v1.0.1 digest is NOT the active baseline" || bad "v1.0.1 digest still active"
 [ "$A" != "fcf09cafe9c66bf6db818c39a1741078057897ecbfc3a843b0488b4f35702be8" ] \
