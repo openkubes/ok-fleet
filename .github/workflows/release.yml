@@ -67,6 +67,8 @@ jobs:
         with:
           ref: ${{ github.event.inputs.app_sha }}
           path: app
+          # Go derives the stamped module version from reachable release tags.
+          fetch-depth: 0
           persist-credentials: false
       - name: Checkout pinned release TOOLING (tooling_sha)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
