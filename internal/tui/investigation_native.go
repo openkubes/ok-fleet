@@ -29,6 +29,8 @@ const (
 type nativeDiagnosticsProfile struct {
 	Origin         string
 	RouteCA        string
+	ClientCertFile string
+	ClientKeyFile  string
 	Issuer         string
 	IssuerCA       string
 	Subject        string
@@ -152,8 +154,8 @@ func (c *nativeInvestigationClient) prepare(ctx context.Context, selection inves
 	return current, nil
 }
 
-// EnableLocalDiagnostics binds the approved private lab route to the existing
-// public UAM client. Profiles specify scope and trust only, never credentials.
+// EnableLocalDiagnostics binds an approved diagnostics route to the existing
+// public UAM client. Profiles reference device credential files without embedding them.
 func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
 	profile, roots, err := readNativeDiagnosticsProfile(path)
 	if err != nil {
@@ -168,7 +170,7 @@ func (m *Model) EnableLocalDiagnostics(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	client, err := newInvestigationHTTPS(profile.Origin, roots, identity)
+	client, err := newNativeInvestigationHTTPS(profile, roots, identity)
 	if err != nil {
 		return err
 	}
@@ -221,7 +223,16 @@ func readNativeDiagnosticsProfile(path string) (nativeDiagnosticsProfile, *x509.
 	}
 	kindPair := profile.Origin == nativeKindOrigin && profile.Issuer == nativeKindIssuer
 	sharedPair := profile.Origin == nativeSharedOrigin && profile.Issuer == nativeSharedIssuer
-	if !kindPair && !sharedPair {
+	switch {
+	case kindPair:
+		if profile.ClientCertFile != "" || profile.ClientKeyFile != "" {
+			return nativeDiagnosticsProfile{}, nil, invalid
+		}
+	case sharedPair:
+		if !filepath.IsAbs(profile.ClientCertFile) || !filepath.IsAbs(profile.ClientKeyFile) {
+			return nativeDiagnosticsProfile{}, nil, invalid
+		}
+	default:
 		return nativeDiagnosticsProfile{}, nil, invalid
 	}
 	if profile.BrowserCommand != "" &&
