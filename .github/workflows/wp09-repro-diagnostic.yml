@@ -1,0 +1,47 @@
+name: WP09 unsigned build comparison
+on:
+  push:
+    branches: [diagnostics/wp09-ok2-repro]
+    paths: [scripts/release/wp09-compare-build.sh]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'openkubes/ok-fleet'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, openkubes-macos-arm64]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: baa49a497f802c85b1065bb05da3639013dbbee8
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: f99ec9340d6077e5a04f0c94c5b448a8deece8a1
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - name: Capture frozen build
+        run: |
+          sh diagnostics/scripts/release/wp09-compare-build.sh "$PWD/app" "$PWD/tooling" "$PWD/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wp09-diagnostic-${{ matrix.runner }}
+          path: results/
+          retention-days: 7
+          if-no-files-found: error
