@@ -1,7 +1,7 @@
-# WP09 unsigned OK2 v1.3.0 baseline from baa49a497f802c85b1065bb05da3639013dbbee8
-# Built with the existing go1.27.5 reproducible release flags.
-# These are unsigned binary identities, before optional macOS signing.
-8c15a9d210246a034163d7e2b7a90506c95b40d150ef18072c107ebdd75ba46c  darwin-arm64
-8045d59f20af70eced5b7a2fea09e1233c651176798b4dc34b487f113a559e6a  darwin-amd64
-03461362a67db6ca235ae022511c8bcfd75725a0745dac6637bde31c64b7a8c5  linux-arm64
-9e231e34abde05478a474069ed9c929fd4b77e0e10eccc8510d8db184beffd9e  linux-amd64
+# Proposed WP11 unsigned OK2 v1.3.1 baseline from 567c08b32a3a2311dc7a3b614fe6faa5e3b02a66
+# Go 1.27.5 reproducible release flags. Compare all four targets on the hosted builder before approval.
+
+88cd7009622bcc8dab136c5f88e72dd7e4d9df66e6abd389dd4a82ba46f3a202  darwin-amd64
+10a73dc8aea3fcab334a45d1f8c6ec0ef35649e535282eedaa2118b413daeade  darwin-arm64
+817922f52246093f4f00d78815ac1f36f8749d1f37611b186fe586f3b8339913  linux-amd64
+53ea0aca473e4367ff54fc4a338322ec1aba6831193cd83b1606bcce3d911602  linux-arm64
