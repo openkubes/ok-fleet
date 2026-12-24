@@ -111,13 +111,13 @@ grep -q '^name: "ok-fleet"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm package
 grep -q 'dst: "/usr/bin/ok2"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm installs /usr/bin/ok2" || bad "nfpm bin path"
 grep -q 'bin.install "ok2"' "$ROOT/packaging/homebrew/ok-fleet.rb" && ok "formula installs ok2" || bad "formula bin"
 [ ! -e "$ROOT/packaging/homebrew/okf.rb" ] && ok "legacy okf.rb removed" || bad "legacy okf.rb present"
-# the active baseline is the pinned WP11 (v1.3.1) ok2 app baseline
-grep -q 'REL_COMMIT_EXPECTED="567c08b32a3a2311dc7a3b614fe6faa5e3b02a66"' "$REL/lib.sh" \
+# the active baseline is the pinned WP11 (v1.3.2) ok2 app baseline
+grep -q 'REL_COMMIT_EXPECTED="31acfb83f757b78a6026e26b65c306e5718b48d8"' "$REL/lib.sh" \
   && ok "lib pins ok2 app baseline" || bad "lib baseline pin"
-grep -q 'OK2_APP_BASELINE: "567c08b32a3a2311dc7a3b614fe6faa5e3b02a66"' "$ROOT/.github/workflows/release.yml" \
+grep -q 'OK2_APP_BASELINE: "31acfb83f757b78a6026e26b65c306e5718b48d8"' "$ROOT/.github/workflows/release.yml" \
   && ok "workflow pins the same app baseline" || bad "workflow baseline pin"
 A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
-[ "$A" = "cfa0fc7ea05db0a4903681b9474fbbd5ce23c04bd65a18e543eca18707313d4d" ] \
+[ "$A" = "3cd51da87c95cf49c8d3ea8594eb3c86c97f6ae0228aa556ec642afea132d198" ] \
   && ok "active baseline matches the expected ok2 digest" || bad "active baseline digest"
 [ "$A" != "47e110af8344b84bbccf6552890397e8c7aafdd545843d7c2ecf2fa575f74e74" ] \
   && ok "retired v1.0.1 digest is NOT the active baseline" || bad "v1.0.1 digest still active"
