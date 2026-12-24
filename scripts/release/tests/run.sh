@@ -100,7 +100,7 @@ WF="$ROOT/.github/workflows/release.yml"
 expect_fail "no legacy source_sha input"      grep -q "inputs.source_sha" "$WF"
 grep -q "app_sha must equal the qualified ok2 app baseline" "$WF" && ok "app_sha asserted == baseline" || bad "app_sha assertion"
 grep -q "tooling_sha has no release scripts" "$WF" && ok "tooling presence asserted" || bad "tooling assertion"
-grep -q "baseline tree dirty after overlay" "$WF" && ok "clean-tree assertion" || bad "clean-tree assertion"
+grep -q "baseline tree dirty after staging" "$WF" && ok "clean-tree assertion" || bad "clean-tree assertion"
 grep -q "authorize_signing == 'true'" "$WF" && ok "signing gated by authorize_signing" || bad "signing gate"
 grep -q "CI will not produce a signature over darwin bytes it cannot verify" "$WF" && ok "apple_signed fail-closed in CI" || bad "apple fail-closed"
 
@@ -111,13 +111,13 @@ grep -q '^name: "ok-fleet"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm package
 grep -q 'dst: "/usr/bin/ok2"' "$ROOT/packaging/nfpm/nfpm.yaml" && ok "nfpm installs /usr/bin/ok2" || bad "nfpm bin path"
 grep -q 'bin.install "ok2"' "$ROOT/packaging/homebrew/ok-fleet.rb" && ok "formula installs ok2" || bad "formula bin"
 [ ! -e "$ROOT/packaging/homebrew/okf.rb" ] && ok "legacy okf.rb removed" || bad "legacy okf.rb present"
-# the active baseline is the qualified Run 10 (v1.2.0) ok2 app baseline, NOT retired bytes
-grep -q 'REL_COMMIT_EXPECTED="ddef0c14c41fad519da58652c9e970a7da38b04a"' "$REL/lib.sh" \
+# the active baseline is the pinned WP09 (v1.3.0) ok2 app baseline
+grep -q 'REL_COMMIT_EXPECTED="baa49a497f802c85b1065bb05da3639013dbbee8"' "$REL/lib.sh" \
   && ok "lib pins ok2 app baseline" || bad "lib baseline pin"
-grep -q 'OK2_APP_BASELINE: "ddef0c14c41fad519da58652c9e970a7da38b04a"' "$ROOT/.github/workflows/release.yml" \
+grep -q 'OK2_APP_BASELINE: "baa49a497f802c85b1065bb05da3639013dbbee8"' "$ROOT/.github/workflows/release.yml" \
   && ok "workflow pins the same app baseline" || bad "workflow baseline pin"
 A=$(awk '$2=="linux-amd64"{print $1}' "$REL/baseline-digests.txt")
-[ "$A" = "b4a5a6def9e4939bd57fcb9acd89590f7e871a97cb978b7b9361d93e2f2c1486" ] \
+[ "$A" = "9e231e34abde05478a474069ed9c929fd4b77e0e10eccc8510d8db184beffd9e" ] \
   && ok "active baseline = qualified ok2 digest" || bad "active baseline digest"
 [ "$A" != "47e110af8344b84bbccf6552890397e8c7aafdd545843d7c2ecf2fa575f74e74" ] \
   && ok "retired v1.0.1 digest is NOT the active baseline" || bad "v1.0.1 digest still active"

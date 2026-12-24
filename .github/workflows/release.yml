@@ -25,7 +25,7 @@ on:
         description: "Qualified ok2 APPLICATION baseline commit (must equal OK2_APP_BASELINE)."
         required: true
       tooling_sha:
-        description: "Pinned release TOOLING commit (must contain scripts/release/)."
+        description: "Exact release workflow commit on main (must match GITHUB_WORKFLOW_SHA)."
         required: true
       apple_signed:
         description: "true only when Developer-ID-signed + notarized darwin artifacts are being finalized (handled locally; CI fails closed if true)."
@@ -40,8 +40,8 @@ permissions:
   contents: read
 
 env:
-  OK2_RELEASE_TAG: "v1.2.0"   # owner-approved: GPU visibility and AI-assisted diagnostics
-  OK2_APP_BASELINE: "ddef0c14c41fad519da58652c9e970a7da38b04a"
+  OK2_RELEASE_TAG: "v1.3.0"
+  OK2_APP_BASELINE: "baa49a497f802c85b1065bb05da3639013dbbee8"
   OK2_COSIGN_IDENTITY: "https://github.com/openkubes/ok-fleet/.github/workflows/release.yml@refs/heads/main"
   OK2_COSIGN_ISSUER: "https://token.actions.githubusercontent.com"
 
@@ -53,13 +53,15 @@ jobs:
       contents: read
     steps:
       - name: Fail-closed input validation
+        env:
+          APP_SHA: ${{ inputs.app_sha }}
+          TOOLING_SHA: ${{ inputs.tooling_sha }}
         run: |
-          test "${{ github.event.inputs.app_sha }}" = "${OK2_APP_BASELINE}" \
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APP_SHA" = "$OK2_APP_BASELINE" \
             || { echo "app_sha must equal the qualified ok2 app baseline ${OK2_APP_BASELINE}"; exit 1; }
-          case "${{ github.event.inputs.tooling_sha }}" in
-            ????????????????????????????????????????) : ;;
-            *) echo "tooling_sha must be a full 40-char commit SHA"; exit 1 ;;
-          esac
+          test "$TOOLING_SHA" = "$GITHUB_WORKFLOW_SHA" \
+            || { echo "tooling_sha must equal the release workflow commit"; exit 1; }
       - name: Checkout frozen APPLICATION source (app_sha)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -72,22 +74,16 @@ jobs:
           ref: ${{ github.event.inputs.tooling_sha }}
           path: tooling
           persist-credentials: false
-      - name: Overlay tooling onto the frozen tree without dirtying it
+      - name: Stage tooling alongside the unchanged application files
         working-directory: app
         run: |
-          test "$(git rev-parse HEAD)" = "${OK2_APP_BASELINE}" || { echo "app baseline HEAD mismatch"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$OK2_APP_BASELINE" || { echo "app baseline HEAD mismatch"; exit 1; }
           test -f ../tooling/scripts/release/build.sh || { echo "tooling_sha has no release scripts"; exit 1; }
-          excl="$(git rev-parse --git-path info/exclude)"
-          for p in scripts packaging LICENSE NOTICE THIRD-PARTY-NOTICES.md dependency-license-inventory.tsv install.sh; do
-            test -e "../tooling/$p" || continue
-            if [ -d "../tooling/$p" ]; then
-              mkdir -p "$p"; cp -R "../tooling/$p/." "$p/"   # merge into existing dir, never nest
-            else
-              cp "../tooling/$p" "$p"
-            fi
-            printf '%s\n' "$p" >> "$excl"
-          done
-          test -z "$(git status --porcelain)" || { echo "baseline tree dirty after overlay"; git status --porcelain; exit 1; }
+          test ! -e .release-tooling
+          printf '%s\n' '/.release-tooling/' >> "$(git rev-parse --git-path info/exclude)"
+          mkdir .release-tooling
+          cp -R ../tooling/scripts/release .release-tooling/
+          test -z "$(git status --porcelain)" || { echo "baseline tree dirty after staging"; git status --porcelain; exit 1; }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: app/go.mod
@@ -95,33 +91,35 @@ jobs:
         working-directory: app
         run: |
           go mod download
-          sh scripts/release/build.sh out/release
+          sh .release-tooling/release/build.sh out/release
       - name: SBOM
         working-directory: app
-        run: sh scripts/release/sbom.sh out/release/bin out/release/sbom
+        run: sh .release-tooling/release/sbom.sh out/release/bin out/release/sbom
       - name: Vulnerability scan (live DB)
         working-directory: app
-        run: sh scripts/release/vulncheck.sh out/release/bin out/vuln
+        run: sh .release-tooling/release/vulncheck.sh out/release/bin out/vuln
       - name: Package archives + DEB/RPM (nfpm)
         working-directory: app
         run: |
-          python3 scripts/release/package.py --binaries out/release/bin \
+          python3 .release-tooling/release/package.py --binaries out/release/bin \
             --output out/release/archives --version "${OK2_RELEASE_TAG}" \
             --commit "${OK2_APP_BASELINE}" --epoch "$(git show -s --format=%ct HEAD)" \
             --docs LICENSE NOTICE THIRD-PARTY-NOTICES.md
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
-          sh scripts/release/packages.sh out/release/bin out/release/packages "${OK2_RELEASE_TAG}"
+          sh .release-tooling/release/packages.sh out/release/bin out/release/packages "${OK2_RELEASE_TAG}"
       - name: Provenance (records app_sha AND tooling_sha)
+        env:
+          TOOLING_SHA: ${{ inputs.tooling_sha }}
         working-directory: app
         run: |
-          sh scripts/release/provenance.sh out/release/bin out/prov
+          sh .release-tooling/release/provenance.sh out/release/bin out/prov
           {
             echo "app_sha ${{ github.event.inputs.app_sha }}"
-            echo "tooling_sha ${{ github.event.inputs.tooling_sha }}"
+            echo "tooling_sha ${TOOLING_SHA}"
           } >> out/prov/source.txt
       - name: Checksums (interim; SHA256SUMS last)
         working-directory: app
-        run: sh scripts/release/checksums.sh out/release
+        run: sh .release-tooling/release/checksums.sh out/release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ok2-release-candidate
